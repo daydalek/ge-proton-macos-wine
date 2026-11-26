@@ -1642,7 +1642,13 @@ static void win32u_vkDestroySurfaceKHR( VkInstance client_instance, VkSurfaceKHR
 
 static BOOL get_surface_rect( HWND hwnd, RECT *rect, UINT dpi )
 {
+    /* The reported extents are compared by the host Vulkan driver (MoltenVK) against
+     * the native view geometry, which lives in raw host coordinates. When the display
+     * mode is emulated, virtual and raw coordinates diverge, and reporting virtual
+     * coordinates here makes the surface extents permanently disagree with the view,
+     * causing endless swapchain recreation. Map to raw coordinates first. */
     if (!NtUserGetPresentRect( hwnd, rect, dpi ) && !NtUserGetClientRect( hwnd, rect, dpi )) return FALSE;
+    *rect = map_rect_virt_to_raw( *rect, dpi );
     OffsetRect( rect, -rect->left, -rect->top );
     return TRUE;
 }
