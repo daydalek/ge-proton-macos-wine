@@ -21,6 +21,8 @@
 
 #define GL_SILENCE_DEPRECATION
 #include <OpenGL/gl.h>
+#include <dlfcn.h>
+#include <stdio.h>
 #import "cocoa_opengl.h"
 
 #include "macdrv_cocoa.h"
@@ -28,6 +30,114 @@
 #include "cocoa_event.h"
 #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
 #include "cocoa_gl_temporal.h"
+
+#ifndef GL_MAX_VIEWPORTS
+#define GL_MAX_VIEWPORTS 0x825B
+#endif
+
+typedef void (*pfn_glGetFloati_v)(GLenum, GLuint, GLfloat *);
+typedef void (*pfn_glGetIntegeri_v)(GLenum, GLuint, GLint *);
+typedef void (*pfn_glViewportArrayv)(GLuint, GLsizei, const GLfloat *);
+typedef void (*pfn_glScissorArrayv)(GLuint, GLsizei, const GLint *);
+
+struct saved_gl_rects
+{
+    BOOL valid;
+    BOOL indexed;
+    GLint count;
+    GLfloat viewports[16 * 4];
+    GLint scissors[16 * 4];
+    GLint vp0[4];
+    GLint sc0[4];
+};
+
+static void save_gl_rects(CGLContextObj cgl, struct saved_gl_rects *s)
+{
+    CGLContextObj prev;
+    const char *ver;
+    int major = 0, minor = 0;
+    static pfn_glGetFloati_v p_glGetFloati_v;
+    static pfn_glGetIntegeri_v p_glGetIntegeri_v;
+    static dispatch_once_t once;
+
+    memset(s, 0, sizeof(*s));
+    if (!cgl) return;
+
+    dispatch_once(&once, ^{
+        p_glGetFloati_v = (pfn_glGetFloati_v)dlsym(RTLD_DEFAULT, "glGetFloati_v");
+        p_glGetIntegeri_v = (pfn_glGetIntegeri_v)dlsym(RTLD_DEFAULT, "glGetIntegeri_v");
+    });
+
+    prev = CGLGetCurrentContext();
+    if (prev != cgl) CGLSetCurrentContext(cgl);
+
+    ver = (const char *)glGetString(GL_VERSION);
+    if (ver) sscanf(ver, "%d.%d", &major, &minor);
+
+    if ((major > 4 || (major == 4 && minor >= 1)) && p_glGetFloati_v && p_glGetIntegeri_v)
+    {
+        GLint i, max_vp = 0;
+        glGetIntegerv(GL_MAX_VIEWPORTS, &max_vp);
+        if (max_vp > 16) max_vp = 16;
+        if (max_vp > 0)
+        {
+            for (i = 0; i < max_vp; ++i)
+            {
+                p_glGetFloati_v(GL_VIEWPORT, i, &s->viewports[i * 4]);
+                p_glGetIntegeri_v(GL_SCISSOR_BOX, i, &s->scissors[i * 4]);
+            }
+            if (s->viewports[2] > 0 && s->viewports[3] > 0)
+            {
+                s->valid = YES;
+                s->indexed = YES;
+                s->count = max_vp;
+            }
+        }
+    }
+    else
+    {
+        glGetIntegerv(GL_VIEWPORT, s->vp0);
+        glGetIntegerv(GL_SCISSOR_BOX, s->sc0);
+        if (s->vp0[2] > 0 && s->vp0[3] > 0)
+        {
+            s->valid = YES;
+            s->indexed = NO;
+        }
+    }
+
+    if (prev != cgl) CGLSetCurrentContext(prev);
+}
+
+static void restore_gl_rects(CGLContextObj cgl, const struct saved_gl_rects *s)
+{
+    CGLContextObj prev;
+    static pfn_glViewportArrayv p_glViewportArrayv;
+    static pfn_glScissorArrayv p_glScissorArrayv;
+    static dispatch_once_t once;
+
+    if (!cgl || !s->valid) return;
+
+    dispatch_once(&once, ^{
+        p_glViewportArrayv = (pfn_glViewportArrayv)dlsym(RTLD_DEFAULT, "glViewportArrayv");
+        p_glScissorArrayv = (pfn_glScissorArrayv)dlsym(RTLD_DEFAULT, "glScissorArrayv");
+    });
+
+    prev = CGLGetCurrentContext();
+    if (prev != cgl) CGLSetCurrentContext(cgl);
+
+    if (s->indexed)
+    {
+        if (p_glViewportArrayv) p_glViewportArrayv(0, s->count, s->viewports);
+        if (p_glScissorArrayv) p_glScissorArrayv(0, s->count, s->scissors);
+    }
+    else
+    {
+        glViewport(s->vp0[0], s->vp0[1], s->vp0[2], s->vp0[3]);
+        glScissor(s->sc0[0], s->sc0[1], s->sc0[2], s->sc0[3]);
+    }
+
+    if (prev != cgl) CGLSetCurrentContext(prev);
+}
 
 
 @interface WineOpenGLContext ()
@@ -120,9 +230,12 @@
         if (macdrv_get_view_backing_size((macdrv_view)self.view, view_backing) &&
             (view_backing[0] != backing_size[0] || view_backing[1] != backing_size[1]))
         {
+            struct saved_gl_rects saved;
             view_backing[0] = backing_size[0];
             view_backing[1] = backing_size[1];
             macdrv_set_view_backing_size((macdrv_view)self.view, view_backing);
+
+            save_gl_rects(self.CGLContextObj, &saved);
 
             NSView* save = self.view;
 #pragma clang diagnostic push
@@ -137,6 +250,8 @@
                 [super setView:save];
             });
 #pragma clang diagnostic pop
+
+            restore_gl_rects(self.CGLContextObj, &saved);
         }
     }
 
@@ -177,12 +292,16 @@
 
     - (void) setView:(NSView*)newView
     {
+        struct saved_gl_rects saved;
         NSView* oldView = [self view];
+        save_gl_rects(self.CGLContextObj, &saved);
         if ([NSThread isMainThread])
             [super setView:newView];
         else OnMainThread(^{
             [super setView:newView];
         });
+        if (newView)
+            restore_gl_rects(self.CGLContextObj, &saved);
         [newView retain];
         [oldView release];
     }
@@ -357,13 +476,22 @@ void macdrv_update_opengl_context(macdrv_opengl_context c)
         {
             if (reattach)
             {
+                struct saved_gl_rects saved;
                 NSView* view = [[context.view retain] autorelease];
+                save_gl_rects(context.CGLContextObj, &saved);
                 [context clearDrawableLeavingSurfaceOnScreen];
                 context.view = view;
+                restore_gl_rects(context.CGLContextObj, &saved);
             }
-            else OnMainThread(^{
-                [context update];
-            });
+            else
+            {
+                struct saved_gl_rects saved;
+                save_gl_rects(context.CGLContextObj, &saved);
+                OnMainThread(^{
+                    [context update];
+                });
+                restore_gl_rects(context.CGLContextObj, &saved);
+            }
             [context resetSurfaceIfBackingSizeChanged];
         }
     }
