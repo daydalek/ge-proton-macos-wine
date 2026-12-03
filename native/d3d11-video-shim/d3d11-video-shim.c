@@ -29,7 +29,7 @@
  */
 #define COBJMACROS
 #include <windows.h>
-#include <d3d11.h>
+#include <d3d11_4.h>
 #include <dxgi.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -54,6 +54,11 @@ static INIT_ONCE g_once = INIT_ONCE_STATIC_INIT;
 static SRWLOCK g_lock = SRWLOCK_INIT;
 static HMODULE g_original;
 static ID3D11Device *g_main_device;
+static ID3D11Device1 *g_main_device1;
+static ID3D11Device2 *g_main_device2;
+static ID3D11Device3 *g_main_device3;
+static ID3D11Device4 *g_main_device4;
+static ID3D11Device5 *g_main_device5;
 static BOOL g_disabled;
 static char g_log_path[MAX_PATH];
 static LONG g_log_lines;
@@ -307,104 +312,191 @@ static void attach_device_hooks(ID3D11Device *device)
     }
 }
 
-/* --- Distinct ID3D11Device wrapper for s_VideoD3D11Device --- */
-static HRESULT STDMETHODCALLTYPE video_QueryInterface(ID3D11Device *iface, REFIID riid, void **ppv)
+/* --- Distinct ID3D11Device5 wrapper for s_VideoD3D11Device ---
+ *
+ * Applications such as Unity 6000.3 immediately QueryInterface the video
+ * device for ID3D11Device5 and compare that pointer against their main render
+ * device. Returning g_main_device directly from QueryInterface breaks that
+ * distinction and makes Unity skip initializing its MF source-reader state,
+ * crashing when opening video. Keep a distinct wrapper pointer across
+ * ID3D11Device..ID3D11Device5 while forwarding IUnknown/DXGI/Multithread
+ * queries to g_main_device. */
+static HRESULT STDMETHODCALLTYPE video_QueryInterface(ID3D11Device5 *iface, REFIID riid, void **ppv)
 {
-    (void)iface;
+    if (!ppv)
+        return E_POINTER;
+    if (IsEqualIID(riid, &IID_ID3D11Device) ||
+        (g_main_device1 && IsEqualIID(riid, &IID_ID3D11Device1)) ||
+        (g_main_device2 && IsEqualIID(riid, &IID_ID3D11Device2)) ||
+        (g_main_device3 && IsEqualIID(riid, &IID_ID3D11Device3)) ||
+        (g_main_device4 && IsEqualIID(riid, &IID_ID3D11Device4)) ||
+        (g_main_device5 && IsEqualIID(riid, &IID_ID3D11Device5)))
+    {
+        ID3D11Device_AddRef(g_main_device);
+        *ppv = iface;
+        return S_OK;
+    }
     return ID3D11Device_QueryInterface(g_main_device, riid, ppv);
 }
-static ULONG STDMETHODCALLTYPE video_AddRef(ID3D11Device *iface)
+static ULONG STDMETHODCALLTYPE video_AddRef(ID3D11Device5 *iface)
 {
     (void)iface;
     return ID3D11Device_AddRef(g_main_device);
 }
-static ULONG STDMETHODCALLTYPE video_Release(ID3D11Device *iface)
+static ULONG STDMETHODCALLTYPE video_Release(ID3D11Device5 *iface)
 {
     (void)iface;
     return ID3D11Device_Release(g_main_device);
 }
-static HRESULT STDMETHODCALLTYPE video_CreateBuffer(ID3D11Device *iface, const D3D11_BUFFER_DESC *a, const D3D11_SUBRESOURCE_DATA *b, ID3D11Buffer **c)
+static HRESULT STDMETHODCALLTYPE video_CreateBuffer(ID3D11Device5 *iface, const D3D11_BUFFER_DESC *a, const D3D11_SUBRESOURCE_DATA *b, ID3D11Buffer **c)
 { (void)iface; return ID3D11Device_CreateBuffer(g_main_device, a, b, c); }
-static HRESULT STDMETHODCALLTYPE video_CreateTexture1D(ID3D11Device *iface, const D3D11_TEXTURE1D_DESC *a, const D3D11_SUBRESOURCE_DATA *b, ID3D11Texture1D **c)
+static HRESULT STDMETHODCALLTYPE video_CreateTexture1D(ID3D11Device5 *iface, const D3D11_TEXTURE1D_DESC *a, const D3D11_SUBRESOURCE_DATA *b, ID3D11Texture1D **c)
 { (void)iface; return ID3D11Device_CreateTexture1D(g_main_device, a, b, c); }
-static HRESULT STDMETHODCALLTYPE video_CreateTexture2D(ID3D11Device *iface, const D3D11_TEXTURE2D_DESC *a, const D3D11_SUBRESOURCE_DATA *b, ID3D11Texture2D **c)
+static HRESULT STDMETHODCALLTYPE video_CreateTexture2D(ID3D11Device5 *iface, const D3D11_TEXTURE2D_DESC *a, const D3D11_SUBRESOURCE_DATA *b, ID3D11Texture2D **c)
 { (void)iface; return ID3D11Device_CreateTexture2D(g_main_device, a, b, c); }
-static HRESULT STDMETHODCALLTYPE video_CreateTexture3D(ID3D11Device *iface, const D3D11_TEXTURE3D_DESC *a, const D3D11_SUBRESOURCE_DATA *b, ID3D11Texture3D **c)
+static HRESULT STDMETHODCALLTYPE video_CreateTexture3D(ID3D11Device5 *iface, const D3D11_TEXTURE3D_DESC *a, const D3D11_SUBRESOURCE_DATA *b, ID3D11Texture3D **c)
 { (void)iface; return ID3D11Device_CreateTexture3D(g_main_device, a, b, c); }
-static HRESULT STDMETHODCALLTYPE video_CreateShaderResourceView(ID3D11Device *iface, ID3D11Resource *a, const D3D11_SHADER_RESOURCE_VIEW_DESC *b, ID3D11ShaderResourceView **c)
+static HRESULT STDMETHODCALLTYPE video_CreateShaderResourceView(ID3D11Device5 *iface, ID3D11Resource *a, const D3D11_SHADER_RESOURCE_VIEW_DESC *b, ID3D11ShaderResourceView **c)
 { (void)iface; return ID3D11Device_CreateShaderResourceView(g_main_device, a, b, c); }
-static HRESULT STDMETHODCALLTYPE video_CreateUnorderedAccessView(ID3D11Device *iface, ID3D11Resource *a, const D3D11_UNORDERED_ACCESS_VIEW_DESC *b, ID3D11UnorderedAccessView **c)
+static HRESULT STDMETHODCALLTYPE video_CreateUnorderedAccessView(ID3D11Device5 *iface, ID3D11Resource *a, const D3D11_UNORDERED_ACCESS_VIEW_DESC *b, ID3D11UnorderedAccessView **c)
 { (void)iface; return ID3D11Device_CreateUnorderedAccessView(g_main_device, a, b, c); }
-static HRESULT STDMETHODCALLTYPE video_CreateRenderTargetView(ID3D11Device *iface, ID3D11Resource *a, const D3D11_RENDER_TARGET_VIEW_DESC *b, ID3D11RenderTargetView **c)
+static HRESULT STDMETHODCALLTYPE video_CreateRenderTargetView(ID3D11Device5 *iface, ID3D11Resource *a, const D3D11_RENDER_TARGET_VIEW_DESC *b, ID3D11RenderTargetView **c)
 { (void)iface; return ID3D11Device_CreateRenderTargetView(g_main_device, a, b, c); }
-static HRESULT STDMETHODCALLTYPE video_CreateDepthStencilView(ID3D11Device *iface, ID3D11Resource *a, const D3D11_DEPTH_STENCIL_VIEW_DESC *b, ID3D11DepthStencilView **c)
+static HRESULT STDMETHODCALLTYPE video_CreateDepthStencilView(ID3D11Device5 *iface, ID3D11Resource *a, const D3D11_DEPTH_STENCIL_VIEW_DESC *b, ID3D11DepthStencilView **c)
 { (void)iface; return ID3D11Device_CreateDepthStencilView(g_main_device, a, b, c); }
-static HRESULT STDMETHODCALLTYPE video_CreateInputLayout(ID3D11Device *iface, const D3D11_INPUT_ELEMENT_DESC *a, UINT b, const void *c, SIZE_T d, ID3D11InputLayout **e)
+static HRESULT STDMETHODCALLTYPE video_CreateInputLayout(ID3D11Device5 *iface, const D3D11_INPUT_ELEMENT_DESC *a, UINT b, const void *c, SIZE_T d, ID3D11InputLayout **e)
 { (void)iface; return ID3D11Device_CreateInputLayout(g_main_device, a, b, c, d, e); }
-static HRESULT STDMETHODCALLTYPE video_CreateVertexShader(ID3D11Device *iface, const void *a, SIZE_T b, ID3D11ClassLinkage *c, ID3D11VertexShader **d)
+static HRESULT STDMETHODCALLTYPE video_CreateVertexShader(ID3D11Device5 *iface, const void *a, SIZE_T b, ID3D11ClassLinkage *c, ID3D11VertexShader **d)
 { (void)iface; return ID3D11Device_CreateVertexShader(g_main_device, a, b, c, d); }
-static HRESULT STDMETHODCALLTYPE video_CreateGeometryShader(ID3D11Device *iface, const void *a, SIZE_T b, ID3D11ClassLinkage *c, ID3D11GeometryShader **d)
+static HRESULT STDMETHODCALLTYPE video_CreateGeometryShader(ID3D11Device5 *iface, const void *a, SIZE_T b, ID3D11ClassLinkage *c, ID3D11GeometryShader **d)
 { (void)iface; return ID3D11Device_CreateGeometryShader(g_main_device, a, b, c, d); }
-static HRESULT STDMETHODCALLTYPE video_CreateGeometryShaderWithStreamOutput(ID3D11Device *iface, const void *a, SIZE_T b, const D3D11_SO_DECLARATION_ENTRY *c, UINT d, const UINT *e, UINT f, UINT g, ID3D11ClassLinkage *h, ID3D11GeometryShader **i)
+static HRESULT STDMETHODCALLTYPE video_CreateGeometryShaderWithStreamOutput(ID3D11Device5 *iface, const void *a, SIZE_T b, const D3D11_SO_DECLARATION_ENTRY *c, UINT d, const UINT *e, UINT f, UINT g, ID3D11ClassLinkage *h, ID3D11GeometryShader **i)
 { (void)iface; return ID3D11Device_CreateGeometryShaderWithStreamOutput(g_main_device, a, b, c, d, e, f, g, h, i); }
-static HRESULT STDMETHODCALLTYPE video_CreatePixelShader(ID3D11Device *iface, const void *a, SIZE_T b, ID3D11ClassLinkage *c, ID3D11PixelShader **d)
+static HRESULT STDMETHODCALLTYPE video_CreatePixelShader(ID3D11Device5 *iface, const void *a, SIZE_T b, ID3D11ClassLinkage *c, ID3D11PixelShader **d)
 { (void)iface; return ID3D11Device_CreatePixelShader(g_main_device, a, b, c, d); }
-static HRESULT STDMETHODCALLTYPE video_CreateHullShader(ID3D11Device *iface, const void *a, SIZE_T b, ID3D11ClassLinkage *c, ID3D11HullShader **d)
+static HRESULT STDMETHODCALLTYPE video_CreateHullShader(ID3D11Device5 *iface, const void *a, SIZE_T b, ID3D11ClassLinkage *c, ID3D11HullShader **d)
 { (void)iface; return ID3D11Device_CreateHullShader(g_main_device, a, b, c, d); }
-static HRESULT STDMETHODCALLTYPE video_CreateDomainShader(ID3D11Device *iface, const void *a, SIZE_T b, ID3D11ClassLinkage *c, ID3D11DomainShader **d)
+static HRESULT STDMETHODCALLTYPE video_CreateDomainShader(ID3D11Device5 *iface, const void *a, SIZE_T b, ID3D11ClassLinkage *c, ID3D11DomainShader **d)
 { (void)iface; return ID3D11Device_CreateDomainShader(g_main_device, a, b, c, d); }
-static HRESULT STDMETHODCALLTYPE video_CreateComputeShader(ID3D11Device *iface, const void *a, SIZE_T b, ID3D11ClassLinkage *c, ID3D11ComputeShader **d)
+static HRESULT STDMETHODCALLTYPE video_CreateComputeShader(ID3D11Device5 *iface, const void *a, SIZE_T b, ID3D11ClassLinkage *c, ID3D11ComputeShader **d)
 { (void)iface; return ID3D11Device_CreateComputeShader(g_main_device, a, b, c, d); }
-static HRESULT STDMETHODCALLTYPE video_CreateClassLinkage(ID3D11Device *iface, ID3D11ClassLinkage **a)
+static HRESULT STDMETHODCALLTYPE video_CreateClassLinkage(ID3D11Device5 *iface, ID3D11ClassLinkage **a)
 { (void)iface; return ID3D11Device_CreateClassLinkage(g_main_device, a); }
-static HRESULT STDMETHODCALLTYPE video_CreateBlendState(ID3D11Device *iface, const D3D11_BLEND_DESC *a, ID3D11BlendState **b)
+static HRESULT STDMETHODCALLTYPE video_CreateBlendState(ID3D11Device5 *iface, const D3D11_BLEND_DESC *a, ID3D11BlendState **b)
 { (void)iface; return ID3D11Device_CreateBlendState(g_main_device, a, b); }
-static HRESULT STDMETHODCALLTYPE video_CreateDepthStencilState(ID3D11Device *iface, const D3D11_DEPTH_STENCIL_DESC *a, ID3D11DepthStencilState **b)
+static HRESULT STDMETHODCALLTYPE video_CreateDepthStencilState(ID3D11Device5 *iface, const D3D11_DEPTH_STENCIL_DESC *a, ID3D11DepthStencilState **b)
 { (void)iface; return ID3D11Device_CreateDepthStencilState(g_main_device, a, b); }
-static HRESULT STDMETHODCALLTYPE video_CreateRasterizerState(ID3D11Device *iface, const D3D11_RASTERIZER_DESC *a, ID3D11RasterizerState **b)
+static HRESULT STDMETHODCALLTYPE video_CreateRasterizerState(ID3D11Device5 *iface, const D3D11_RASTERIZER_DESC *a, ID3D11RasterizerState **b)
 { (void)iface; return ID3D11Device_CreateRasterizerState(g_main_device, a, b); }
-static HRESULT STDMETHODCALLTYPE video_CreateSamplerState(ID3D11Device *iface, const D3D11_SAMPLER_DESC *a, ID3D11SamplerState **b)
+static HRESULT STDMETHODCALLTYPE video_CreateSamplerState(ID3D11Device5 *iface, const D3D11_SAMPLER_DESC *a, ID3D11SamplerState **b)
 { (void)iface; return ID3D11Device_CreateSamplerState(g_main_device, a, b); }
-static HRESULT STDMETHODCALLTYPE video_CreateQuery(ID3D11Device *iface, const D3D11_QUERY_DESC *a, ID3D11Query **b)
+static HRESULT STDMETHODCALLTYPE video_CreateQuery(ID3D11Device5 *iface, const D3D11_QUERY_DESC *a, ID3D11Query **b)
 { (void)iface; return ID3D11Device_CreateQuery(g_main_device, a, b); }
-static HRESULT STDMETHODCALLTYPE video_CreatePredicate(ID3D11Device *iface, const D3D11_QUERY_DESC *a, ID3D11Predicate **b)
+static HRESULT STDMETHODCALLTYPE video_CreatePredicate(ID3D11Device5 *iface, const D3D11_QUERY_DESC *a, ID3D11Predicate **b)
 { (void)iface; return ID3D11Device_CreatePredicate(g_main_device, a, b); }
-static HRESULT STDMETHODCALLTYPE video_CreateCounter(ID3D11Device *iface, const D3D11_COUNTER_DESC *a, ID3D11Counter **b)
+static HRESULT STDMETHODCALLTYPE video_CreateCounter(ID3D11Device5 *iface, const D3D11_COUNTER_DESC *a, ID3D11Counter **b)
 { (void)iface; return ID3D11Device_CreateCounter(g_main_device, a, b); }
-static HRESULT STDMETHODCALLTYPE video_CreateDeferredContext(ID3D11Device *iface, UINT a, ID3D11DeviceContext **b)
+static HRESULT STDMETHODCALLTYPE video_CreateDeferredContext(ID3D11Device5 *iface, UINT a, ID3D11DeviceContext **b)
 { (void)iface; return ID3D11Device_CreateDeferredContext(g_main_device, a, b); }
-static HRESULT STDMETHODCALLTYPE video_OpenSharedResource(ID3D11Device *iface, HANDLE a, REFIID b, void **c)
+static HRESULT STDMETHODCALLTYPE video_OpenSharedResource(ID3D11Device5 *iface, HANDLE a, REFIID b, void **c)
 { (void)iface; return ID3D11Device_OpenSharedResource(g_main_device, a, b, c); }
-static HRESULT STDMETHODCALLTYPE video_CheckFormatSupport(ID3D11Device *iface, DXGI_FORMAT a, UINT *b)
+static HRESULT STDMETHODCALLTYPE video_CheckFormatSupport(ID3D11Device5 *iface, DXGI_FORMAT a, UINT *b)
 { (void)iface; return ID3D11Device_CheckFormatSupport(g_main_device, a, b); }
-static HRESULT STDMETHODCALLTYPE video_CheckMultisampleQualityLevels(ID3D11Device *iface, DXGI_FORMAT a, UINT b, UINT *c)
+static HRESULT STDMETHODCALLTYPE video_CheckMultisampleQualityLevels(ID3D11Device5 *iface, DXGI_FORMAT a, UINT b, UINT *c)
 { (void)iface; return ID3D11Device_CheckMultisampleQualityLevels(g_main_device, a, b, c); }
-static void STDMETHODCALLTYPE video_CheckCounterInfo(ID3D11Device *iface, D3D11_COUNTER_INFO *a)
+static void STDMETHODCALLTYPE video_CheckCounterInfo(ID3D11Device5 *iface, D3D11_COUNTER_INFO *a)
 { (void)iface; ID3D11Device_CheckCounterInfo(g_main_device, a); }
-static HRESULT STDMETHODCALLTYPE video_CheckCounter(ID3D11Device *iface, const D3D11_COUNTER_DESC *a, D3D11_COUNTER_TYPE *b, UINT *c, LPSTR d, UINT *e, LPSTR f, UINT *g, LPSTR h, UINT *i)
+static HRESULT STDMETHODCALLTYPE video_CheckCounter(ID3D11Device5 *iface, const D3D11_COUNTER_DESC *a, D3D11_COUNTER_TYPE *b, UINT *c, LPSTR d, UINT *e, LPSTR f, UINT *g, LPSTR h, UINT *i)
 { (void)iface; return ID3D11Device_CheckCounter(g_main_device, a, b, c, d, e, f, g, h, i); }
-static HRESULT STDMETHODCALLTYPE video_CheckFeatureSupport(ID3D11Device *iface, D3D11_FEATURE a, void *b, UINT c)
+static HRESULT STDMETHODCALLTYPE video_CheckFeatureSupport(ID3D11Device5 *iface, D3D11_FEATURE a, void *b, UINT c)
 { (void)iface; return ID3D11Device_CheckFeatureSupport(g_main_device, a, b, c); }
-static HRESULT STDMETHODCALLTYPE video_GetPrivateData(ID3D11Device *iface, REFGUID a, UINT *b, void *c)
+static HRESULT STDMETHODCALLTYPE video_GetPrivateData(ID3D11Device5 *iface, REFGUID a, UINT *b, void *c)
 { (void)iface; return ID3D11Device_GetPrivateData(g_main_device, a, b, c); }
-static HRESULT STDMETHODCALLTYPE video_SetPrivateData(ID3D11Device *iface, REFGUID a, UINT b, const void *c)
+static HRESULT STDMETHODCALLTYPE video_SetPrivateData(ID3D11Device5 *iface, REFGUID a, UINT b, const void *c)
 { (void)iface; return ID3D11Device_SetPrivateData(g_main_device, a, b, c); }
-static HRESULT STDMETHODCALLTYPE video_SetPrivateDataInterface(ID3D11Device *iface, REFGUID a, const IUnknown *b)
+static HRESULT STDMETHODCALLTYPE video_SetPrivateDataInterface(ID3D11Device5 *iface, REFGUID a, const IUnknown *b)
 { (void)iface; return ID3D11Device_SetPrivateDataInterface(g_main_device, a, b); }
-static D3D_FEATURE_LEVEL STDMETHODCALLTYPE video_GetFeatureLevel(ID3D11Device *iface)
+static D3D_FEATURE_LEVEL STDMETHODCALLTYPE video_GetFeatureLevel(ID3D11Device5 *iface)
 { (void)iface; return ID3D11Device_GetFeatureLevel(g_main_device); }
-static UINT STDMETHODCALLTYPE video_GetCreationFlags(ID3D11Device *iface)
+static UINT STDMETHODCALLTYPE video_GetCreationFlags(ID3D11Device5 *iface)
 { (void)iface; return ID3D11Device_GetCreationFlags(g_main_device); }
-static HRESULT STDMETHODCALLTYPE video_GetDeviceRemovedReason(ID3D11Device *iface)
+static HRESULT STDMETHODCALLTYPE video_GetDeviceRemovedReason(ID3D11Device5 *iface)
 { (void)iface; return ID3D11Device_GetDeviceRemovedReason(g_main_device); }
-static void STDMETHODCALLTYPE video_GetImmediateContext(ID3D11Device *iface, ID3D11DeviceContext **a)
+static void STDMETHODCALLTYPE video_GetImmediateContext(ID3D11Device5 *iface, ID3D11DeviceContext **a)
 { (void)iface; ID3D11Device_GetImmediateContext(g_main_device, a); }
-static HRESULT STDMETHODCALLTYPE video_SetExceptionMode(ID3D11Device *iface, UINT a)
+static HRESULT STDMETHODCALLTYPE video_SetExceptionMode(ID3D11Device5 *iface, UINT a)
 { (void)iface; return ID3D11Device_SetExceptionMode(g_main_device, a); }
-static UINT STDMETHODCALLTYPE video_GetExceptionMode(ID3D11Device *iface)
+static UINT STDMETHODCALLTYPE video_GetExceptionMode(ID3D11Device5 *iface)
 { (void)iface; return ID3D11Device_GetExceptionMode(g_main_device); }
 
-static ID3D11DeviceVtbl g_video_device_vtbl = {
+/* ID3D11Device1 methods */
+static void STDMETHODCALLTYPE video_GetImmediateContext1(ID3D11Device5 *iface, ID3D11DeviceContext1 **a)
+{ (void)iface; ID3D11Device1_GetImmediateContext1(g_main_device1, a); }
+static HRESULT STDMETHODCALLTYPE video_CreateDeferredContext1(ID3D11Device5 *iface, UINT a, ID3D11DeviceContext1 **b)
+{ (void)iface; return ID3D11Device1_CreateDeferredContext1(g_main_device1, a, b); }
+static HRESULT STDMETHODCALLTYPE video_CreateBlendState1(ID3D11Device5 *iface, const D3D11_BLEND_DESC1 *a, ID3D11BlendState1 **b)
+{ (void)iface; return ID3D11Device1_CreateBlendState1(g_main_device1, a, b); }
+static HRESULT STDMETHODCALLTYPE video_CreateRasterizerState1(ID3D11Device5 *iface, const D3D11_RASTERIZER_DESC1 *a, ID3D11RasterizerState1 **b)
+{ (void)iface; return ID3D11Device1_CreateRasterizerState1(g_main_device1, a, b); }
+static HRESULT STDMETHODCALLTYPE video_CreateDeviceContextState(ID3D11Device5 *iface, UINT a, const D3D_FEATURE_LEVEL *b, UINT c, UINT d, REFIID e, D3D_FEATURE_LEVEL *f, ID3DDeviceContextState **g)
+{ (void)iface; return ID3D11Device1_CreateDeviceContextState(g_main_device1, a, b, c, d, e, f, g); }
+static HRESULT STDMETHODCALLTYPE video_OpenSharedResource1(ID3D11Device5 *iface, HANDLE a, REFIID b, void **c)
+{
+    (void)iface;
+    if (is_fake_handle(a))
+        return hook_OpenSharedResource(g_main_device, a, b, c);
+    return ID3D11Device1_OpenSharedResource1(g_main_device1, a, b, c);
+}
+static HRESULT STDMETHODCALLTYPE video_OpenSharedResourceByName(ID3D11Device5 *iface, LPCWSTR a, DWORD b, REFIID c, void **d)
+{ (void)iface; return ID3D11Device1_OpenSharedResourceByName(g_main_device1, a, b, c, d); }
+
+/* ID3D11Device2 methods */
+static void STDMETHODCALLTYPE video_GetImmediateContext2(ID3D11Device5 *iface, ID3D11DeviceContext2 **a)
+{ (void)iface; ID3D11Device2_GetImmediateContext2(g_main_device2, a); }
+static HRESULT STDMETHODCALLTYPE video_CreateDeferredContext2(ID3D11Device5 *iface, UINT a, ID3D11DeviceContext2 **b)
+{ (void)iface; return ID3D11Device2_CreateDeferredContext2(g_main_device2, a, b); }
+static void STDMETHODCALLTYPE video_GetResourceTiling(ID3D11Device5 *iface, ID3D11Resource *a, UINT *b, D3D11_PACKED_MIP_DESC *c, D3D11_TILE_SHAPE *d, UINT *e, UINT f, D3D11_SUBRESOURCE_TILING *g)
+{ (void)iface; ID3D11Device2_GetResourceTiling(g_main_device2, a, b, c, d, e, f, g); }
+static HRESULT STDMETHODCALLTYPE video_CheckMultisampleQualityLevels1(ID3D11Device5 *iface, DXGI_FORMAT a, UINT b, UINT c, UINT *d)
+{ (void)iface; return ID3D11Device2_CheckMultisampleQualityLevels1(g_main_device2, a, b, c, d); }
+
+/* ID3D11Device3 methods */
+static HRESULT STDMETHODCALLTYPE video_CreateTexture2D1(ID3D11Device5 *iface, const D3D11_TEXTURE2D_DESC1 *a, const D3D11_SUBRESOURCE_DATA *b, ID3D11Texture2D1 **c)
+{ (void)iface; return ID3D11Device3_CreateTexture2D1(g_main_device3, a, b, c); }
+static HRESULT STDMETHODCALLTYPE video_CreateTexture3D1(ID3D11Device5 *iface, const D3D11_TEXTURE3D_DESC1 *a, const D3D11_SUBRESOURCE_DATA *b, ID3D11Texture3D1 **c)
+{ (void)iface; return ID3D11Device3_CreateTexture3D1(g_main_device3, a, b, c); }
+static HRESULT STDMETHODCALLTYPE video_CreateRasterizerState2(ID3D11Device5 *iface, const D3D11_RASTERIZER_DESC2 *a, ID3D11RasterizerState2 **b)
+{ (void)iface; return ID3D11Device3_CreateRasterizerState2(g_main_device3, a, b); }
+static HRESULT STDMETHODCALLTYPE video_CreateShaderResourceView1(ID3D11Device5 *iface, ID3D11Resource *a, const D3D11_SHADER_RESOURCE_VIEW_DESC1 *b, ID3D11ShaderResourceView1 **c)
+{ (void)iface; return ID3D11Device3_CreateShaderResourceView1(g_main_device3, a, b, c); }
+static HRESULT STDMETHODCALLTYPE video_CreateUnorderedAccessView1(ID3D11Device5 *iface, ID3D11Resource *a, const D3D11_UNORDERED_ACCESS_VIEW_DESC1 *b, ID3D11UnorderedAccessView1 **c)
+{ (void)iface; return ID3D11Device3_CreateUnorderedAccessView1(g_main_device3, a, b, c); }
+static HRESULT STDMETHODCALLTYPE video_CreateRenderTargetView1(ID3D11Device5 *iface, ID3D11Resource *a, const D3D11_RENDER_TARGET_VIEW_DESC1 *b, ID3D11RenderTargetView1 **c)
+{ (void)iface; return ID3D11Device3_CreateRenderTargetView1(g_main_device3, a, b, c); }
+static HRESULT STDMETHODCALLTYPE video_CreateQuery1(ID3D11Device5 *iface, const D3D11_QUERY_DESC1 *a, ID3D11Query1 **b)
+{ (void)iface; return ID3D11Device3_CreateQuery1(g_main_device3, a, b); }
+static void STDMETHODCALLTYPE video_GetImmediateContext3(ID3D11Device5 *iface, ID3D11DeviceContext3 **a)
+{ (void)iface; ID3D11Device3_GetImmediateContext3(g_main_device3, a); }
+static HRESULT STDMETHODCALLTYPE video_CreateDeferredContext3(ID3D11Device5 *iface, UINT a, ID3D11DeviceContext3 **b)
+{ (void)iface; return ID3D11Device3_CreateDeferredContext3(g_main_device3, a, b); }
+static void STDMETHODCALLTYPE video_WriteToSubresource(ID3D11Device5 *iface, ID3D11Resource *a, UINT b, const D3D11_BOX *c, const void *d, UINT e, UINT f)
+{ (void)iface; ID3D11Device3_WriteToSubresource(g_main_device3, a, b, c, d, e, f); }
+static void STDMETHODCALLTYPE video_ReadFromSubresource(ID3D11Device5 *iface, void *a, UINT b, UINT c, ID3D11Resource *d, UINT e, const D3D11_BOX *f)
+{ (void)iface; ID3D11Device3_ReadFromSubresource(g_main_device3, a, b, c, d, e, f); }
+
+/* ID3D11Device4 methods */
+static HRESULT STDMETHODCALLTYPE video_RegisterDeviceRemovedEvent(ID3D11Device5 *iface, HANDLE a, DWORD *b)
+{ (void)iface; return ID3D11Device4_RegisterDeviceRemovedEvent(g_main_device4, a, b); }
+static void STDMETHODCALLTYPE video_UnregisterDeviceRemoved(ID3D11Device5 *iface, DWORD a)
+{ (void)iface; ID3D11Device4_UnregisterDeviceRemoved(g_main_device4, a); }
+
+/* ID3D11Device5 methods */
+static HRESULT STDMETHODCALLTYPE video_OpenSharedFence(ID3D11Device5 *iface, HANDLE a, REFIID b, void **c)
+{ (void)iface; return ID3D11Device5_OpenSharedFence(g_main_device5, a, b, c); }
+static HRESULT STDMETHODCALLTYPE video_CreateFence(ID3D11Device5 *iface, UINT64 a, D3D11_FENCE_FLAG b, REFIID c, void **d)
+{ (void)iface; return ID3D11Device5_CreateFence(g_main_device5, a, b, c, d); }
+
+static ID3D11Device5Vtbl g_video_device_vtbl = {
     video_QueryInterface,
     video_AddRef,
     video_Release,
@@ -447,10 +539,36 @@ static ID3D11DeviceVtbl g_video_device_vtbl = {
     video_GetDeviceRemovedReason,
     video_GetImmediateContext,
     video_SetExceptionMode,
-    video_GetExceptionMode
+    video_GetExceptionMode,
+    video_GetImmediateContext1,
+    video_CreateDeferredContext1,
+    video_CreateBlendState1,
+    video_CreateRasterizerState1,
+    video_CreateDeviceContextState,
+    video_OpenSharedResource1,
+    video_OpenSharedResourceByName,
+    video_GetImmediateContext2,
+    video_CreateDeferredContext2,
+    video_GetResourceTiling,
+    video_CheckMultisampleQualityLevels1,
+    video_CreateTexture2D1,
+    video_CreateTexture3D1,
+    video_CreateRasterizerState2,
+    video_CreateShaderResourceView1,
+    video_CreateUnorderedAccessView1,
+    video_CreateRenderTargetView1,
+    video_CreateQuery1,
+    video_GetImmediateContext3,
+    video_CreateDeferredContext3,
+    video_WriteToSubresource,
+    video_ReadFromSubresource,
+    video_RegisterDeviceRemovedEvent,
+    video_UnregisterDeviceRemoved,
+    video_OpenSharedFence,
+    video_CreateFence
 };
 
-static ID3D11Device g_video_device = { &g_video_device_vtbl };
+static ID3D11Device5 g_video_device = { &g_video_device_vtbl };
 
 static void remember(ID3D11Device *d, UINT flags)
 {
@@ -461,6 +579,16 @@ static void remember(ID3D11Device *d, UINT flags)
     {
         g_main_device = d;
         ID3D11Device_AddRef(d);
+        if (FAILED(ID3D11Device_QueryInterface(d, &IID_ID3D11Device1, (void **)&g_main_device1)))
+            g_main_device1 = NULL;
+        if (FAILED(ID3D11Device_QueryInterface(d, &IID_ID3D11Device2, (void **)&g_main_device2)))
+            g_main_device2 = NULL;
+        if (FAILED(ID3D11Device_QueryInterface(d, &IID_ID3D11Device3, (void **)&g_main_device3)))
+            g_main_device3 = NULL;
+        if (FAILED(ID3D11Device_QueryInterface(d, &IID_ID3D11Device4, (void **)&g_main_device4)))
+            g_main_device4 = NULL;
+        if (FAILED(ID3D11Device_QueryInterface(d, &IID_ID3D11Device5, (void **)&g_main_device5)))
+            g_main_device5 = NULL;
         attach_device_hooks(d);
     }
     ReleaseSRWLockExclusive(&g_lock);
@@ -500,8 +628,8 @@ HRESULT WINAPI D3D11CreateDevice(
             {
                 if (device)
                 {
-                    *device = &g_video_device;
-                    ID3D11Device_AddRef(&g_video_device);
+                    *device = (ID3D11Device *)&g_video_device;
+                    ID3D11Device_AddRef(*device);
                 }
                 if (context)
                     ID3D11Device_GetImmediateContext(g_main_device, context);
