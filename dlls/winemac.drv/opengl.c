@@ -2027,14 +2027,18 @@ static void macdrv_surface_flush(struct opengl_drawable *base, UINT flags)
     if (!context) return;
     if (flags & GL_FLUSH_INTERVAL) set_swap_interval(context, base->interval);
     if (flags & GL_FLUSH_UPDATED) make_context_current(context, context->read_view == client->cocoa_view);
-    if (flags & GL_FLUSH_PRESENT && context->context)
+    if (flags & GL_FLUSH_PRESENT)
     {
-        ULONGLONG now = NtGetTickCount();
-        if (now - context->last_front_present >= 33)
+        if (context->context)
         {
-            context->last_front_present = now;
-            macdrv_present_front_temporal(context->context);
+            ULONGLONG now = NtGetTickCount();
+            if (now - context->last_front_present >= 33)
+            {
+                context->last_front_present = now;
+                macdrv_present_front_temporal(context->context);
+            }
         }
+        client_surface_present(base->client);
     }
 }
 
@@ -2884,7 +2888,12 @@ static BOOL macdrv_surface_swap(struct opengl_drawable *base)
     TRACE("%s context %p/%p/%p\n", debugstr_opengl_drawable(base), context, (context ? context->context : NULL),
           (context ? context->cglcontext : NULL));
 
-    macdrv_flush_opengl_context(context->context);
+    /* A window shows the client surface that presented last. Present on every
+     * swap, not only when the surface is created, so a surface that another GL
+     * drawable (e.g. a video renderer) temporarily displaced gets its view back. */
+    if (context)
+        macdrv_flush_opengl_context(context->context);
+    client_surface_present(base->client);
     return TRUE;
 }
 
