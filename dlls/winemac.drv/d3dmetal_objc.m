@@ -37,6 +37,16 @@
 
 @implementation WineMetalLayer
 
+    - (void) setDrawableSize:(CGSize)drawableSize
+    {
+        [super setDrawableSize:drawableSize];
+        if ([self.delegate isKindOfClass:NSClassFromString(@"WineMetalView")] &&
+            [self.delegate respondsToSelector:@selector(wine_updateMetalScalingFilter)])
+        {
+            [self.delegate performSelector:@selector(wine_updateMetalScalingFilter)];
+        }
+    }
+
     /* Extend [CAMetalLayer nextDrawable] so client_surface_present() can be
      * called for the corresponding client_surface.
      */

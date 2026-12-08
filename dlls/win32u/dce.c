@@ -271,15 +271,45 @@ static RECT get_surface_rect( RECT rect )
     return rect;
 }
 
+#ifdef __APPLE__
+static BOOL sharp_fullscreen_bypass_scaled_surface( HWND hwnd, BOOL create_layered, UINT dpi, UINT monitor_dpi )
+{
+    static int sharp_enabled = -1;
+    MONITORINFO monitor_info;
+    RECT win_rect;
+
+    if (!emulate_modeset || create_layered || monitor_dpi <= dpi) return FALSE;
+    if (sharp_enabled == -1)
+    {
+        const char *env = getenv( "WINE_MACOS_SHARP_FULLSCREEN" );
+        sharp_enabled = (!env || !*env ||
+                         (strcmp( env, "0" ) && strcmp( env, "off" ) && strcmp( env, "OFF" ) &&
+                          strcmp( env, "false" ) && strcmp( env, "FALSE" ) &&
+                          strcmp( env, "no" ) && strcmp( env, "NO" ))) ? 1 : 0;
+    }
+    if (!sharp_enabled) return FALSE;
+    if (!get_window_rect( hwnd, &win_rect, dpi )) return FALSE;
+    monitor_info = monitor_info_from_rect( win_rect, dpi );
+    if (IsRectEmpty( &monitor_info.rcMonitor )) return FALSE;
+    return (win_rect.right - win_rect.left >= monitor_info.rcMonitor.right - monitor_info.rcMonitor.left &&
+            win_rect.bottom - win_rect.top >= monitor_info.rcMonitor.bottom - monitor_info.rcMonitor.top);
+}
+#endif
+
 void create_window_surface( HWND hwnd, BOOL create_layered, const RECT *surface_rect, UINT monitor_dpi,
                             struct window_surface **window_surface )
 {
     struct window_surface *previous, *driver_surface;
     UINT dpi = get_dpi_for_window( hwnd );
+    BOOL bypass_scale = FALSE;
     RECT monitor_rect;
 
+#ifdef __APPLE__
+    bypass_scale = sharp_fullscreen_bypass_scaled_surface( hwnd, create_layered, dpi, monitor_dpi );
+#endif
 
-    monitor_rect = get_surface_rect( map_dpi_rect( *surface_rect, dpi, monitor_dpi ) );
+    monitor_rect = bypass_scale ? *surface_rect
+                                : get_surface_rect( map_dpi_rect( *surface_rect, dpi, monitor_dpi ) );
     if ((driver_surface = get_driver_window_surface( *window_surface, monitor_dpi )))
     {
         /* reuse the underlying driver surface only if it also matches the target monitor rect */
@@ -298,7 +328,7 @@ void create_window_surface( HWND hwnd, BOOL create_layered, const RECT *surface_
         return;
     }
 
-    if (!driver_surface || dpi == monitor_dpi)
+    if (!driver_surface || dpi == monitor_dpi || bypass_scale)
     {
         if (*window_surface) window_surface_release( *window_surface );
         *window_surface = driver_surface;
