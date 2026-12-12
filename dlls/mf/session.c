@@ -1972,10 +1972,19 @@ static HRESULT session_append_node(struct media_session *session, IMFTopologyNod
                         {
                             WARN("Failed to initialize sample allocator for the stream, hr %#lx.\n", hr);
                         }
-                        IMFVideoSampleAllocator_QueryInterface(topo_node->u.sink.allocator,
-                                &IID_IMFVideoSampleAllocatorCallback, (void **)&topo_node->u.sink.allocator_cb);
-                        IMFVideoSampleAllocatorCallback_SetCallback(topo_node->u.sink.allocator_cb,
-                                &topo_node->u.sink.notify_cb);
+                        if (SUCCEEDED(IMFVideoSampleAllocator_QueryInterface(topo_node->u.sink.allocator,
+                                &IID_IMFVideoSampleAllocatorCallback, (void **)&topo_node->u.sink.allocator_cb))
+                                && topo_node->u.sink.allocator_cb)
+                        {
+                            IMFVideoSampleAllocatorCallback_SetCallback(topo_node->u.sink.allocator_cb,
+                                    &topo_node->u.sink.notify_cb);
+                        }
+                        else
+                        {
+                            topo_node->u.sink.allocator_cb = NULL;
+                            WARN("Video sample allocator %p does not support IMFVideoSampleAllocatorCallback.\n",
+                                    topo_node->u.sink.allocator);
+                        }
                     }
                     IMFMediaType_Release(media_type);
                 }
