@@ -153,6 +153,13 @@ class LibrariesTests(unittest.TestCase):
         self.assertEqual((cleaned.uid, cleaned.gid, cleaned.uname, cleaned.gname, cleaned.pax_headers),
                          (0, 0, '', '', {}))
 
+    def test_wine_build_env_disables_pipe2_below_macos_26(self):
+        common = (ROOT / 'scripts/lib/common.sh').read_text()
+        self.assertIn('ac_cv_func_pipe2=no', common)
+        static_check = (ROOT / 'scripts/static-check.py').read_text()
+        self.assertIn(r'\(undefined\) weak external', static_check)
+        self.assertIn('allowed_weak_libsystem', static_check)
+
 
 if __name__ == '__main__':
     unittest.main()

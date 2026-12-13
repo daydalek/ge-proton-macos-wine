@@ -143,4 +143,12 @@ poc_setup_wine_build_env() {
   local gnutls_id
   gnutls_id="$(/usr/bin/otool -D "$POC_DEPS/lib/libgnutls.dylib" | /usr/bin/tail -n 1)"
   export ac_cv_lib_soname_gnutls="@rpath/${gnutls_id##*/}"
+  # macOS 26+ SDK exports pipe2(2) in libSystem.tbd, so autoconf detects
+  # HAVE_PIPE2=1 even with -mmacosx-version-min=15.0 and ld64 emits a weak
+  # import. Wine's server_pipe() calls pipe2() without checking for NULL,
+  # crashing with SIGSEGV on macOS 15. Disable pipe2 when targeting < 26.
+  local target_major="${POC_MACOSX_DEPLOYMENT_TARGET%%.*}"
+  if test "$target_major" -lt 26; then
+    export ac_cv_func_pipe2=no
+  fi
 }

@@ -157,6 +157,19 @@ def version(value):
 actual_minimum = max(minimum_versions, key=version) if minimum_versions else None
 if args.max_minimum_macos:
     assert actual_minimum and version(actual_minimum) <= version(args.max_minimum_macos), ('Minimum macOS exceeds limit', actual_minimum, args.max_minimum_macos)
+    # Guard against newer SDKs (e.g. macOS 26+ exporting pipe2) sneaking in
+    # unguarded weak-imported libSystem symbols that jump to NULL on macOS 15.
+    allowed_weak_libsystem = {'___ulock_wait2', '__availability_version_check'}
+    unexpected_weak_libsystem = []
+    for item in audit:
+        nm = subprocess.run(['/usr/bin/nm', '-m', str(root / item['file'])], capture_output=True, text=True)
+        for line in nm.stdout.splitlines():
+            match = re.search(r'\(undefined\) weak external (\S+) \(from libSystem\)', line)
+            if match and match.group(1) not in allowed_weak_libsystem:
+                unexpected_weak_libsystem.append((item['file'], match.group(1)))
+    assert not unexpected_weak_libsystem, (
+        'Unexpected weak libSystem imports may crash on older macOS', unexpected_weak_libsystem
+    )
 if args.libraries:
     claimed = json.loads((root / 'GE-Media/runtime-manifest.json').read_text())['minimum_macos']
     assert actual_minimum and version(claimed) == version(actual_minimum), ('Minimum macOS metadata mismatch', claimed, actual_minimum)
