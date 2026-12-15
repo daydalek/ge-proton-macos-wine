@@ -29,6 +29,62 @@ CGRect wgdi_presentation_frame(NSUInteger sourceWidth, NSUInteger sourceHeight,
                       CGRectGetMidY(area) - size.height / 2, size.width, size.height);
 }
 
+BOOL wgdi_sharp_fullscreen_enabled(void)
+{
+    static BOOL enabled;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *env = getenv("WINE_MACOS_SHARP_FULLSCREEN");
+        enabled = !(env && (!strcmp(env, "0") || !strcmp(env, "off") || !strcmp(env, "false")));
+    });
+    return enabled;
+}
+
+/* Sharp-Bilinear presentation matching Hitode: exact integer multiples use
+ * zero-copy nearest filtering; non-integer multiples >= 2x perform a single
+ * nearest-neighbor integer prescale into an sRGB bitmap so Core Animation only
+ * applies a small linear final stretch. */
+CGImageRef wgdi_create_sharp_prescaled_image(CGImageRef image,
+    NSUInteger targetWidth, NSUInteger targetHeight, BOOL *useNearest)
+{
+    if (useNearest) *useNearest = NO;
+    if (!image || !targetWidth || !targetHeight) return NULL;
+    NSUInteger iw = CGImageGetWidth(image), ih = CGImageGetHeight(image);
+    if (!iw || !ih || (targetWidth <= iw && targetHeight <= ih)) return NULL;
+
+    if (targetWidth >= iw && targetHeight >= ih &&
+        (targetWidth % iw) == 0 && (targetHeight % ih) == 0)
+    {
+        if (useNearest) *useNearest = YES;
+        return CGImageRetain(image);
+    }
+
+    NSUInteger px = targetWidth >= iw ? (targetWidth / iw) : 1;
+    NSUInteger py = targetHeight >= ih ? (targetHeight / ih) : 1;
+    if (px < 1) px = 1;
+    if (py < 1) py = 1;
+    if (px == 1 && py == 1)
+        return CGImageRetain(image);
+
+    NSUInteger ow = iw * px, oh = ih * py;
+    if (ow > 8192 || oh > 8192 || (uint64_t)ow * (uint64_t)oh > 32u * 1024u * 1024u)
+        return CGImageRetain(image);
+
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!space) return CGImageRetain(image);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, ow, oh, 8, ow * 4, space,
+        kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst);
+    CGColorSpaceRelease(space);
+    if (!ctx) return CGImageRetain(image);
+
+    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, ow, oh), image);
+    CGImageRef scaled = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return scaled ? scaled : CGImageRetain(image);
+}
+
 static unsigned selected_algorithm(void)
 {
     static unsigned selected;

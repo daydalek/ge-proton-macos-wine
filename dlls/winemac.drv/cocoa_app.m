@@ -1393,6 +1393,7 @@ static NSString* WineLocalizedString(unsigned int stringID)
 
     - (void) refreshCursorClipping
     {
+        forceNextMouseMoveAbsolute = TRUE;
         if (self.clippingCursor && [clipCursorHandler respondsToSelector:@selector(refreshClipping)])
             [clipCursorHandler refreshClipping];
     }

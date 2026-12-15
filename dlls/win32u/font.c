@@ -4194,14 +4194,100 @@ static DWORD font_GetKerningPairs( PHYSDEV dev, DWORD count, KERNINGPAIR *pairs 
 }
 
 
+static BOOL match_ascii_facename( const WCHAR *w, const char *a )
+{
+    while (*w && *a)
+    {
+        WCHAR cw = (*w >= 'A' && *w <= 'Z') ? (*w - 'A' + 'a') : *w;
+        WCHAR ca = (*a >= 'A' && *a <= 'Z') ? (*a - 'A' + 'a') : (unsigned char)*a;
+        if (cw != ca) return FALSE;
+        w++;
+        a++;
+    }
+    return !*w && !*a;
+}
+
+BOOL gdi_font_is_cjk_metrics_fix_enabled( const struct gdi_font *font )
+{
+    static int disabled = -1;
+    static const char * const cjk_names[] =
+    {
+        "SimSun", "NSimSun", "SimHei", "FangSong", "KaiTi",
+        "Microsoft YaHei", "Microsoft YaHei UI",
+        "MS Gothic", "MS PGothic", "MS UI Gothic",
+        "MS Mincho", "MS PMincho",
+        "Meiryo", "Meiryo UI", "Yu Gothic", "Yu Mincho",
+        "MingLiU", "PMingLiU", "Microsoft JhengHei", "Microsoft JhengHei UI",
+        "Gulim", "GulimChe", "Batang", "BatangChe",
+        "Dotum", "DotumChe", "Gungsuh", "Malgun Gothic"
+    };
+    const WCHAR *name;
+    unsigned int i;
+
+    if (disabled == -1)
+    {
+        const char *env = getenv( "WINE_DISABLE_CJK_WIDTH_FIX" );
+        disabled = (env && strcmp( env, "0" ) != 0) ? 1 : 0;
+    }
+    if (disabled) return FALSE;
+    if (!font || !font->scalable) return FALSE;
+    if (font->fs.fsCsb[0] & FS_DBCS_MASK) return TRUE;
+
+    switch (font->charset)
+    {
+    case SHIFTJIS_CHARSET:
+    case GB2312_CHARSET:
+    case CHINESEBIG5_CHARSET:
+    case HANGEUL_CHARSET:
+    case JOHAB_CHARSET:
+        return TRUE;
+    }
+
+    switch (font->lf.lfCharSet)
+    {
+    case SHIFTJIS_CHARSET:
+    case GB2312_CHARSET:
+    case CHINESEBIG5_CHARSET:
+    case HANGEUL_CHARSET:
+    case JOHAB_CHARSET:
+        return TRUE;
+    }
+
+    name = font->lf.lfFaceName;
+    if (name[0] == '@') name++;
+    for (i = 0; name[i]; i++)
+    {
+        if (name[i] >= 0x2e80) return TRUE;
+    }
+    for (i = 0; i < ARRAY_SIZE(cjk_names); i++)
+    {
+        if (match_ascii_facename( name, cjk_names[i] )) return TRUE;
+    }
+    return FALSE;
+}
+
+double gdi_font_width_scale( const struct gdi_font *font, double *base_ave_out )
+{
+    double base_ave = (double)font->otm.otmTextMetrics.tmAveCharWidth;
+
+    if (font->ppem > 0 && gdi_font_is_cjk_metrics_fix_enabled( font ))
+        base_ave = 0.5 * (double)font->ppem;
+
+    if (base_ave <= 0.0) base_ave = 1.0;
+    if (base_ave_out) *base_ave_out = base_ave;
+    return (double)font->aveWidth / base_ave;
+}
+
 static void scale_outline_font_metrics( const struct gdi_font *font, OUTLINETEXTMETRICW *otm )
 {
     double scale_x, scale_y;
 
     if (font->aveWidth)
     {
-        scale_x = (double)font->aveWidth;
-        scale_x /= (double)font->otm.otmTextMetrics.tmAveCharWidth;
+        double base_ave;
+        scale_x = gdi_font_width_scale( font, &base_ave );
+        if (base_ave != (double)font->otm.otmTextMetrics.tmAveCharWidth)
+            otm->otmTextMetrics.tmAveCharWidth = GDI_ROUND( base_ave );
     }
     else
         scale_x = font->scale_y;
@@ -4415,8 +4501,10 @@ static void scale_font_metrics( struct gdi_font *font, TEXTMETRICW *tm )
 
     if (font->aveWidth)
     {
-        scale_x = (double)font->aveWidth;
-        scale_x /= (double)font->otm.otmTextMetrics.tmAveCharWidth;
+        double base_ave;
+        scale_x = gdi_font_width_scale( font, &base_ave );
+        if (base_ave != (double)font->otm.otmTextMetrics.tmAveCharWidth)
+            tm->tmAveCharWidth = GDI_ROUND( base_ave );
     }
     else
         scale_x = font->scale_y;

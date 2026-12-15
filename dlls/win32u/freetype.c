@@ -1584,7 +1584,41 @@ static inline USHORT get_fixed_windescent(USHORT windescent)
     return abs((SHORT)windescent);
 }
 
-static int calc_ppem_for_height(FT_Face ft_face, int height)
+static BOOL get_cjk_ideographic_cell( const struct gdi_font *font, FT_Face ft_face,
+                                      const TT_OS2 *pOS2, INT *ascent, INT *descent )
+{
+    INT typo_asc, typo_desc, win_asc, win_desc, upem;
+
+    if (!font || !pOS2 || !gdi_font_is_cjk_metrics_fix_enabled( font )) return FALSE;
+
+    upem = ft_face->units_per_EM;
+    typo_asc = pOS2->sTypoAscender;
+    typo_desc = -pOS2->sTypoDescender;
+    win_asc = pOS2->usWinAscent;
+    win_desc = get_fixed_windescent( pOS2->usWinDescent );
+
+    /* macOS/Noto/Arial Unicode CJK substitutes often pad usWinAscent+usWinDescent
+     * to 1.16-1.45x EM (unlike Windows SimSun/MS Gothic where win_asc+win_desc == EM).
+     * When win_asc+win_desc exceeds EM by >5%, use a 1-em CJK ideographic box so
+     * positive lfHeight does not shrink ppem vertically and flatten glyphs. */
+    if (upem <= 0) return FALSE;
+    if (win_asc + win_desc <= upem + upem / 20) return FALSE;
+
+    if (typo_asc > 0 && typo_desc >= 0 && typo_asc + typo_desc == upem)
+    {
+        *ascent = typo_asc;
+        *descent = typo_desc;
+        return TRUE;
+    }
+
+    /* Fallback for Pan-Unicode fonts like Arial Unicode MS whose sTypo box is
+     * not 1.0x EM: use the standard Windows CJK 220:36 (86%:14%) 1-em cell. */
+    *ascent = pFT_MulDiv( upem, 220, 256 );
+    *descent = upem - *ascent;
+    return TRUE;
+}
+
+static int calc_ppem_for_height(const struct gdi_font *font, FT_Face ft_face, int height)
 {
     TT_OS2 *pOS2;
     TT_HoriHeader *pHori;
@@ -1612,13 +1646,19 @@ static int calc_ppem_for_height(FT_Face ft_face, int height)
      */
 
     if(height > 0) {
-        USHORT windescent = get_fixed_windescent(pOS2->usWinDescent);
+        INT ideographic_asc, ideographic_desc;
         int units;
 
-        if(pOS2->usWinAscent + windescent == 0)
-            units = pHori->Ascender - pHori->Descender;
+        if (get_cjk_ideographic_cell( font, ft_face, pOS2, &ideographic_asc, &ideographic_desc ))
+            units = ideographic_asc + ideographic_desc;
         else
-            units = pOS2->usWinAscent + windescent;
+        {
+            USHORT windescent = get_fixed_windescent(pOS2->usWinDescent);
+            if(pOS2->usWinAscent + windescent == 0)
+                units = pHori->Ascender - pHori->Descender;
+            else
+                units = pOS2->usWinAscent + windescent;
+        }
         ppem = pFT_MulDiv(ft_face->units_per_EM, height, units);
 
         /* If rounding ends up getting a font exceeding height, choose a smaller ppem */
@@ -2124,7 +2164,7 @@ static BOOL freetype_load_font( struct gdi_font *font )
     {
         /* load the VDMX table if we have one */
         font->ppem = load_VDMX( font, font->lf.lfHeight );
-        if (font->ppem == 0) font->ppem = calc_ppem_for_height( ft_face, font->lf.lfHeight );
+        if (font->ppem == 0) font->ppem = calc_ppem_for_height( font, ft_face, font->lf.lfHeight );
         TRACE( "height %d => ppem %d\n", font->lf.lfHeight, font->ppem );
         height = font->ppem;
         font->ttc_item_offset = get_ttc_offset( ft_face, font->face_index );
@@ -2291,8 +2331,7 @@ static FT_Matrix *get_transform_matrices( struct gdi_font *font, BOOL vertical, 
     if (font->aveWidth)
     {
         if (!freetype_set_outline_text_metrics( font )) freetype_set_bitmap_text_metrics( font );
-        width_ratio = (double)font->aveWidth;
-        width_ratio /= (double)font->otm.otmTextMetrics.tmAveCharWidth;
+        width_ratio = gdi_font_width_scale( font, NULL );
     }
     else
         width_ratio = font->scale_y;
@@ -3424,13 +3463,15 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
 
 #define TM font->otm.otmTextMetrics
 
-    windescent = get_fixed_windescent(pOS2->usWinDescent);
-    if(pOS2->usWinAscent + windescent == 0) {
-        ascent = pHori->Ascender;
-        descent = -pHori->Descender;
-    } else {
-        ascent = pOS2->usWinAscent;
-        descent = windescent;
+    if (!get_cjk_ideographic_cell( font, ft_face, pOS2, &ascent, &descent )) {
+        windescent = get_fixed_windescent(pOS2->usWinDescent);
+        if(pOS2->usWinAscent + windescent == 0) {
+            ascent = pHori->Ascender;
+            descent = -pHori->Descender;
+        } else {
+            ascent = pOS2->usWinAscent;
+            descent = windescent;
+        }
     }
 
     font->ntmAvgWidth = pOS2->xAvgCharWidth;

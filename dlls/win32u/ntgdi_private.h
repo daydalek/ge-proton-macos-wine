@@ -347,6 +347,8 @@ extern int add_gdi_face( const WCHAR *family_name, const WCHAR *second_name,
                          const struct bitmap_font_size *size );
 extern UINT font_init(void);
 extern const struct font_backend_funcs *init_freetype_lib(void);
+extern BOOL gdi_font_is_cjk_metrics_fix_enabled( const struct gdi_font *font );
+extern double gdi_font_width_scale( const struct gdi_font *font, double *base_ave_out );
 
 /* opentype.c */
 

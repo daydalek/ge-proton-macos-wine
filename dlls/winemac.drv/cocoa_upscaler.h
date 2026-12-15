@@ -8,6 +8,9 @@
 
 CGRect wgdi_presentation_frame(NSUInteger sourceWidth, NSUInteger sourceHeight,
     CGFloat sourceScale, BOOL fullscreen, CGRect area, CGRect bounds);
+BOOL wgdi_sharp_fullscreen_enabled(void);
+CGImageRef wgdi_create_sharp_prescaled_image(CGImageRef image,
+    NSUInteger targetWidth, NSUInteger targetHeight, BOOL *useNearest);
 
 BOOL wine_gdi_region_picker_is_window(NSWindow *window);
 BOOL wine_gdi_region_picker_blocks_window(NSWindow *window);

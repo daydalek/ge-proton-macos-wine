@@ -168,7 +168,8 @@ static void restore_gl_rects(CGLContextObj cgl, const struct saved_gl_rects *s)
     {
         static int wgdiTrace=-1;
         if (wgdiTrace<0) wgdiTrace=getenv("WINE_GDI_GL_TRACE")?1:0;
-        if (![WineGDIUpscaler temporalEnabled]) {
+        BOOL sharp = ![WineGDIUpscaler enabled] && wgdi_sharp_fullscreen_enabled();
+        if (![WineGDIUpscaler temporalEnabled] && !sharp) {
             if (wgdiTrace) { static int once1; if(!once1++){NSLog(@"WineGLTemporal: present skipped, temporalEnabled=NO");} }
             return;
         }

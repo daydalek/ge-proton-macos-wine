@@ -31,6 +31,10 @@ struct WineTemporalGLSlot {
     IOSurfaceRef pickerSurface;
     struct WineTemporalGLSlot slots[WGDI_GL_TEMPORAL_SLOTS];
     NSUInteger sourceWidth, sourceHeight;
+    NSUInteger surfaceWidth, surfaceHeight;
+    NSUInteger backingWidth, backingHeight;
+    BOOL sharpMode, sharpExactInteger;
+    int showingSlot;
     uint64_t generation;
     int pendingSlot;
     BOOL dispatchPending;
@@ -59,25 +63,51 @@ static int wgdiGLTrace(void)
     return trace;
 }
 
+- (void)refreshBackingSizeOnMain
+{
+    if (!targetView || !targetView.window) return;
+    NSRect backing = [targetView convertRectToBacking:targetView.bounds];
+    NSUInteger bw = backing.size.width > 0 ? (NSUInteger)floor(backing.size.width) : 0;
+    NSUInteger bh = backing.size.height > 0 ? (NSUInteger)floor(backing.size.height) : 0;
+    @synchronized(self) {
+        backingWidth = bw;
+        backingHeight = bh;
+    }
+}
+
 - (id)initWithView:(NSView *)view
 {
     self=[super init]; if (!self) return nil;
     pendingSlot=-1;
-    if (![WineGDIUpscaler temporalEnabled] || !view.window || !view.window.isVisible) {
-        if (wgdiGLTrace()) NSLog(@"WineGLTemporal: init bail temporal=%d view=%@ window=%@ visible=%d",
-            (int)[WineGDIUpscaler temporalEnabled], view, view.window, (int)view.window.isVisible);
+    showingSlot=-1;
+    BOOL temporalOn = [WineGDIUpscaler temporalEnabled];
+    BOOL sharpOn = !temporalOn && ![WineGDIUpscaler enabled] && wgdi_sharp_fullscreen_enabled();
+    if ((!temporalOn && !sharpOn) || !view.window || !view.window.isVisible) {
+        if (wgdiGLTrace()) NSLog(@"WineGLTemporal: init bail temporal=%d sharp=%d view=%@ window=%@ visible=%d",
+            (int)temporalOn, (int)sharpOn, view, view.window, (int)view.window.isVisible);
         [self release]; return nil;
     }
     targetView=[view retain];
-    upscaler=[WineGDIUpscaler new];
-    if (![upscaler supportsTemporalSurfaces]) {
-        if (wgdiGLTrace()) NSLog(@"WineGLTemporal: init bail, supportsTemporalSurfaces=NO (temporal=%@)", upscaler?@"created":@"nil");
-        [self release]; return nil;
+    sharpMode=sharpOn;
+    [self refreshBackingSizeOnMain];
+    if (temporalOn) {
+        upscaler=[WineGDIUpscaler new];
+        if (![upscaler supportsTemporalSurfaces]) {
+            if (wgdiGLTrace()) NSLog(@"WineGLTemporal: init bail, supportsTemporalSurfaces=NO (temporal=%@)", upscaler?@"created":@"nil");
+            [targetView release]; targetView=nil;
+            [self release]; return nil;
+        }
+        [upscaler setPresentationView:view];
     }
-    [upscaler setPresentationView:view];
     overlay=[[WineTemporalGLView alloc] initWithFrame:view.bounds];
     overlay.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
-    overlay.wantsLayer=YES; overlay.layer.zPosition=1000; overlay.hidden=YES;
+    overlay.wantsLayer=YES;
+    overlay.layer.zPosition=1000;
+    overlay.layer.contentsGravity=kCAGravityResize;
+    overlay.layer.opaque=YES;
+    overlay.layer.actions=@{ @"contents": [NSNull null], @"bounds": [NSNull null],
+        @"position": [NSNull null], @"hidden": [NSNull null] };
+    overlay.hidden=YES;
     [view addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
     return self;
 }
@@ -95,9 +125,12 @@ static int wgdiGLTrace(void)
     @synchronized(self) {
         retired=YES;
         if (pendingSlot>=0) { slots[pendingSlot].busy=NO; pendingSlot=-1; }
+        if (showingSlot>=0) { slots[showingSlot].busy=NO; showingSlot=-1; }
     }
     dispatch_async(dispatch_get_main_queue(), ^{
-        [upscaler cancelTemporalPresentation]; [overlay removeFromSuperview];
+        [upscaler cancelTemporalPresentation];
+        overlay.layer.contents=nil;
+        [overlay removeFromSuperview];
         [overlay release]; overlay=nil; [upscaler release]; upscaler=nil;
         [targetView release]; targetView=nil;
     });
@@ -131,7 +164,9 @@ static int wgdiGLTrace(void)
 {
     @synchronized(self) { if (retired) return; }
     if (!targetView.window.isVisible || targetView.window.isMiniaturized) return;
+    [self refreshBackingSizeOnMain];
     overlay.frame=targetView.bounds;
+    if (sharpMode) return;
     if (pickerSurface)
         [upscaler offerRegionSelectionForSurface:pickerSurface needsDisplay:^{ [self redraw]; }];
     NSRect backing=[overlay convertRectToBacking:overlay.bounds];
@@ -140,13 +175,42 @@ static int wgdiGLTrace(void)
 }
 - (void)present:(IOSurfaceRef)surface slot:(unsigned)index generation:(uint64_t)value
 {
+    int previousShowing = -1;
+    uint64_t previousGen = 0;
+    BOOL exactNearest = NO;
     @synchronized(self) {
         if (retired || value!=generation) { [self releaseSlot:index generation:value]; return; }
+        exactNearest = sharpExactInteger;
     }
     if (!targetView.window.isVisible || targetView.window.isMiniaturized) {
         [self releaseSlot:index generation:value]; return;
     }
-    overlay.frame=targetView.bounds; overlay.hidden=NO;
+    [self refreshBackingSizeOnMain];
+    overlay.frame=targetView.bounds;
+    if (sharpMode) {
+        overlay.layer.magnificationFilter = exactNearest ? kCAFilterNearest : kCAFilterLinear;
+        overlay.layer.minificationFilter = kCAFilterLinear;
+        overlay.layer.contents = (id)surface;
+        overlay.hidden = NO;
+        @synchronized(self) {
+            if (showingSlot >= 0 && showingSlot != (int)index) {
+                previousShowing = showingSlot;
+                previousGen = slots[previousShowing].generation;
+            }
+            showingSlot = (int)index;
+        }
+        if (previousShowing >= 0)
+            [self releaseSlot:(unsigned)previousShowing generation:previousGen];
+        if (!logged) {
+            logged=YES;
+            NSLog(@"Wine sharp fullscreen: OpenGL/WineD3D prescaled %lux%lu -> %lux%lu (%@)",
+                (unsigned long)sourceWidth, (unsigned long)sourceHeight,
+                (unsigned long)IOSurfaceGetWidth(surface), (unsigned long)IOSurfaceGetHeight(surface),
+                exactNearest ? @"nearest" : @"sharp-bilinear");
+        }
+        return;
+    }
+    overlay.hidden=NO;
     if (pickerSurface != surface) {
         CFRetain(surface);
         if (pickerSurface) CFRelease(pickerSurface);
@@ -194,7 +258,10 @@ static int wgdiGLTrace(void)
         memset(&slots[i],0,sizeof(slots[i]));
     }
     pendingSlot=-1;
-    sourceWidth=sourceHeight=0; ++generation;
+    showingSlot=-1;
+    sourceWidth=sourceHeight=0;
+    surfaceWidth=surfaceHeight=0;
+    ++generation;
 }
 - (void)destroyGLResources:(CGLContextObj)context
 {
@@ -231,11 +298,42 @@ static int wgdiGLTrace(void)
         if (wgdiGLTrace()) { static int o4; if(!o4++) NSLog(@"WineGLTemporal: capture bail size %dx%d (cap 4096/2MP)",size[0],size[1]); }
         return;
     }
+    NSUInteger outW = (NSUInteger)size[0], outH = (NSUInteger)size[1];
+    BOOL exactNearest = NO;
+    if (sharpMode) {
+        NSUInteger bw = 0, bh = 0;
+        @synchronized(self) { bw = backingWidth; bh = backingHeight; }
+        if (bw <= (NSUInteger)size[0] || bh <= (NSUInteger)size[1]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self refreshBackingSizeOnMain];
+                if (!retired) overlay.hidden = YES;
+            });
+            return;
+        }
+        exactNearest = ((bw % (NSUInteger)size[0]) == 0) && ((bh % (NSUInteger)size[1]) == 0);
+        if (!exactNearest) {
+            NSUInteger px = bw / (NSUInteger)size[0];
+            NSUInteger py = bh / (NSUInteger)size[1];
+            if (px < 1) px = 1;
+            if (py < 1) py = 1;
+            if ((px > 1 || py > 1) &&
+                (NSUInteger)size[0] * px <= 4096 && (NSUInteger)size[1] * py <= 4096 &&
+                (uint64_t)size[0] * px * (uint64_t)size[1] * py <= 16u * 1024u * 1024u)
+            {
+                outW = (NSUInteger)size[0] * px;
+                outH = (NSUInteger)size[1] * py;
+            }
+        }
+    }
     unsigned index=WGDI_GL_TEMPORAL_SLOTS; uint64_t value;
     @synchronized(self) {
-        if (sourceWidth!=(NSUInteger)size[0] || sourceHeight!=(NSUInteger)size[1]) {
-            [self clearGL]; sourceWidth=size[0]; sourceHeight=size[1];
+        if (sourceWidth!=(NSUInteger)size[0] || sourceHeight!=(NSUInteger)size[1] ||
+            surfaceWidth!=outW || surfaceHeight!=outH) {
+            [self clearGL];
+            sourceWidth=size[0]; sourceHeight=size[1];
+            surfaceWidth=outW; surfaceHeight=outH;
         }
+        sharpExactInteger = exactNearest;
         for (unsigned i=0;i<WGDI_GL_TEMPORAL_SLOTS;++i) if (!slots[i].busy) { index=i; break; }
         if (index==WGDI_GL_TEMPORAL_SLOTS) {
             if (wgdiGLTrace()) { static int o5; if(!o5++) NSLog(@"WineGLTemporal: capture bail, all %d slots busy",(int)WGDI_GL_TEMPORAL_SLOTS); }
@@ -250,14 +348,25 @@ static int wgdiGLTrace(void)
     glGetIntegerv(GL_TEXTURE_BINDING_RECTANGLE_ARB,&rectangle);
     BOOL ok=YES;
     if (!slot->surface) {
-        NSDictionary *properties=@{(id)kIOSurfaceWidth:@(size[0]),(id)kIOSurfaceHeight:@(size[1]),
-            (id)kIOSurfaceBytesPerElement:@4,(id)kIOSurfaceBytesPerRow:@(((size[0]*4)+255)&~255),
+        NSDictionary *properties=@{(id)kIOSurfaceWidth:@(outW),(id)kIOSurfaceHeight:@(outH),
+            (id)kIOSurfaceBytesPerElement:@4,(id)kIOSurfaceBytesPerRow:@(((outW*4)+255)&~255),
             (id)kIOSurfacePixelFormat:@(0x42475241u)};
         slot->surface=IOSurfaceCreate((CFDictionaryRef)properties);
         if (!slot->surface) ok=NO;
+        if (ok && sharpMode) {
+            CGColorSpaceRef srgbSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (srgbSpace) {
+                CFPropertyListRef plist = CGColorSpaceCopyPropertyList(srgbSpace);
+                if (plist) {
+                    IOSurfaceSetValue(slot->surface, kIOSurfaceColorSpace, plist);
+                    CFRelease(plist);
+                }
+                CGColorSpaceRelease(srgbSpace);
+            }
+        }
         if (ok) {
             glGenTextures(1,&slot->texture); glBindTexture(GL_TEXTURE_RECTANGLE_ARB,slot->texture);
-            CGLError error=CGLTexImageIOSurface2D(context,GL_TEXTURE_RECTANGLE_ARB,GL_RGBA8,size[0],size[1],
+            CGLError error=CGLTexImageIOSurface2D(context,GL_TEXTURE_RECTANGLE_ARB,GL_RGBA8,(GLsizei)outW,(GLsizei)outH,
                 GL_BGRA,GL_UNSIGNED_INT_8_8_8_8_REV,slot->surface,0);
             if (error!=kCGLNoError) ok=NO;
             genFramebuffers(1,&slot->framebuffer); bindFramebuffer(GL_FRAMEBUFFER_EXT,slot->framebuffer);
@@ -280,9 +389,10 @@ static int wgdiGLTrace(void)
     if (srgb) glDisable(GL_FRAMEBUFFER_SRGB_EXT);
     if (scissor) glDisable(GL_SCISSOR_TEST);
     if (ok) {
-        /* GL origin is bottom-left. Normalize once into the top-first Metal source. */
-        blitFramebuffer(0,0,size[0],size[1],0,size[1],size[0],0,GL_COLOR_BUFFER_BIT,GL_NEAREST);
-        /* Explicit inter-API publication: Metal starts only after GL finishes this copy. */
+        /* GL origin is bottom-left. Normalize once (and integer-prescale in sharp
+         * mode) directly into the top-first IOSurface on the GPU. */
+        blitFramebuffer(0,0,size[0],size[1],0,(GLint)outH,(GLint)outW,0,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+        /* Explicit inter-API publication: Core Animation / Metal starts only after GL finishes. */
         glFinish();
     }
     if (scissor) glEnable(GL_SCISSOR_TEST);

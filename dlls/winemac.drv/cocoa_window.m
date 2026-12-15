@@ -428,6 +428,7 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
 
 @property (retain, nonatomic) CAShapeLayer* contentViewMaskLayer;
 @property (nonatomic) CGRect fullscreenContentRect;
+@property (nonatomic) CGSize logicalSurfaceSize;
 
     - (void) setShape:(CGPathRef)newShape;
 
@@ -530,7 +531,7 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
     - (void) viewDidChangeBackingProperties
     {
         [super viewDidChangeBackingProperties];
-        if ([WineGDIUpscaler enabled]) [self setNeedsDisplay:YES];
+        if ([WineGDIUpscaler enabled] || wgdi_sharp_fullscreen_enabled()) [self setNeedsDisplay:YES];
     }
 
     - (void) updateLayer
@@ -566,6 +567,16 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
         imageRect.size.width *= layer.contentsScale;
         imageRect.size.height *= layer.contentsScale;
 
+        if (!_everHadGLContext && colorImage &&
+            window.logicalSurfaceSize.width > 0 && window.logicalSurfaceSize.height > 0 &&
+            (CGImageGetWidth(colorImage) < (size_t)ceil(imageRect.size.width) ||
+             CGImageGetHeight(colorImage) < (size_t)ceil(imageRect.size.height)))
+        {
+            CGFloat lw = MIN(window.logicalSurfaceSize.width, (CGFloat)CGImageGetWidth(colorImage));
+            CGFloat lh = MIN(window.logicalSurfaceSize.height, (CGFloat)CGImageGetHeight(colorImage));
+            imageRect = CGRectMake(0, 0, lw, lh);
+        }
+
         maskedImage = shapeImage ? CGImageCreateWithMask(colorImage, shapeImage)
                                  : CGImageRetain(colorImage);
         image = CGImageCreateWithImageInRect(maskedImage, imageRect);
@@ -578,53 +589,89 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
             /* The original surface keeps its Wine pixel coordinates. Only the
              * presentation sublayer receives a physical-resolution image. */
             if (!_everHadGLContext && ![self hasGLDescendant] && ![self wine_sharesMetalPresentation] &&
-                !shapeImage && !window.usePerPixelAlpha && [WineGDIUpscaler enabled])
+                !shapeImage && !window.usePerPixelAlpha)
             {
                 CGFloat sourceScale = layer.contentsScale;
                 BOOL fullscreenPresentation = window.fullscreen ||
                     !CGRectIsEmpty(window.fullscreenContentRect) ||
                     (window.styleMask & NSWindowStyleMaskFullScreen);
-                CGRect target = wgdi_presentation_frame(CGImageGetWidth(image),
-                    CGImageGetHeight(image), sourceScale, fullscreenPresentation,
-                    window.fullscreenContentRect, layer.bounds);
-                CGRect physical = [self convertRectToBacking:NSRectFromCGRect(target)];
-                NSUInteger width = (NSUInteger)floor(physical.size.width);
-                NSUInteger height = (NSUInteger)floor(physical.size.height);
-                if (width > CGImageGetWidth(image) && height > CGImageGetHeight(image))
+                if ([WineGDIUpscaler enabled])
                 {
-                    if (!_gdiUpscaler && !_upscaleUnavailable)
+                    CGRect target = wgdi_presentation_frame(CGImageGetWidth(image),
+                        CGImageGetHeight(image), sourceScale, fullscreenPresentation,
+                        window.fullscreenContentRect, layer.bounds);
+                    CGRect physical = [self convertRectToBacking:NSRectFromCGRect(target)];
+                    NSUInteger width = (NSUInteger)floor(physical.size.width);
+                    NSUInteger height = (NSUInteger)floor(physical.size.height);
+                    if (width > CGImageGetWidth(image) && height > CGImageGetHeight(image))
                     {
-                        _gdiUpscaler = [[WineGDIUpscaler alloc] init];
-                        _upscaleUnavailable = !_gdiUpscaler;
-                    }
-                    [_gdiUpscaler setPresentationView:self];
-                    [_gdiUpscaler offerRegionSelectionForImage:image
-                                                   needsDisplay:^{ [self setNeedsDisplay:YES]; }];
-                    BOOL temporalPresented = [_gdiUpscaler presentImage:image inLayer:layer frame:target
-                        width:width height:height needsDisplay:^{ [self setNeedsDisplay:YES]; }];
-                    if (!temporalPresented)
-                    {
-                        CGImageRef scaled = [_gdiUpscaler copyScaledImage:image width:width height:height
-                            needsDisplay:^{ [self setNeedsDisplay:YES]; }];
-                        if (scaled)
+                        if (!_gdiUpscaler && !_upscaleUnavailable)
                         {
-                            if (!_upscaleLayer)
+                            _gdiUpscaler = [[WineGDIUpscaler alloc] init];
+                            _upscaleUnavailable = !_gdiUpscaler;
+                        }
+                        [_gdiUpscaler setPresentationView:self];
+                        [_gdiUpscaler offerRegionSelectionForImage:image
+                                                       needsDisplay:^{ [self setNeedsDisplay:YES]; }];
+                        BOOL temporalPresented = [_gdiUpscaler presentImage:image inLayer:layer frame:target
+                            width:width height:height needsDisplay:^{ [self setNeedsDisplay:YES]; }];
+                        if (!temporalPresented)
+                        {
+                            CGImageRef scaled = [_gdiUpscaler copyScaledImage:image width:width height:height
+                                needsDisplay:^{ [self setNeedsDisplay:YES]; }];
+                            if (scaled)
                             {
-                                _upscaleLayer = [[CALayer alloc] init];
-                                _upscaleLayer.actions = @{ @"contents": [NSNull null], @"bounds": [NSNull null],
-                                    @"position": [NSNull null], @"hidden": [NSNull null] };
-                                _upscaleLayer.contentsGravity = kCAGravityResize;
-                                _upscaleLayer.opaque = YES;
-                                [layer addSublayer:_upscaleLayer];
+                                if (!_upscaleLayer)
+                                {
+                                    _upscaleLayer = [[CALayer alloc] init];
+                                    _upscaleLayer.actions = @{ @"contents": [NSNull null], @"bounds": [NSNull null],
+                                        @"position": [NSNull null], @"hidden": [NSNull null] };
+                                    _upscaleLayer.contentsGravity = kCAGravityResize;
+                                    _upscaleLayer.opaque = YES;
+                                    [layer addSublayer:_upscaleLayer];
+                                }
+                                _upscaleLayer.magnificationFilter = kCAFilterLinear;
+                                _upscaleLayer.minificationFilter = kCAFilterLinear;
+                                _upscaleLayer.frame = target;
+                                _upscaleLayer.contentsScale = width / target.size.width;
+                                _upscaleLayer.contents = (id)scaled;
+                                _upscaleLayer.hidden = NO;
+                                CGImageRelease(scaled);
                             }
-                            _upscaleLayer.frame = target;
-                            _upscaleLayer.contentsScale = width / target.size.width;
-                            _upscaleLayer.contents = (id)scaled;
-                            _upscaleLayer.hidden = NO;
-                            CGImageRelease(scaled);
                         }
                     }
-
+                }
+                else if (fullscreenPresentation && wgdi_sharp_fullscreen_enabled())
+                {
+                    CGRect target = wgdi_presentation_frame(CGImageGetWidth(image),
+                        CGImageGetHeight(image), sourceScale, YES,
+                        window.fullscreenContentRect, layer.bounds);
+                    CGRect physical = [self convertRectToBacking:NSRectFromCGRect(target)];
+                    NSUInteger width = (NSUInteger)floor(physical.size.width);
+                    NSUInteger height = (NSUInteger)floor(physical.size.height);
+                    BOOL useNearest = NO;
+                    CGImageRef presented = wgdi_create_sharp_prescaled_image(image, width, height, &useNearest);
+                    if (presented)
+                    {
+                        if (!_upscaleLayer)
+                        {
+                            _upscaleLayer = [[CALayer alloc] init];
+                            _upscaleLayer.actions = @{ @"contents": [NSNull null], @"bounds": [NSNull null],
+                                @"position": [NSNull null], @"hidden": [NSNull null] };
+                            _upscaleLayer.contentsGravity = kCAGravityResize;
+                            _upscaleLayer.opaque = YES;
+                            [layer addSublayer:_upscaleLayer];
+                        }
+                        _upscaleLayer.magnificationFilter = useNearest ? kCAFilterNearest : kCAFilterLinear;
+                        _upscaleLayer.minificationFilter = kCAFilterLinear;
+                        _upscaleLayer.frame = target;
+                        _upscaleLayer.contentsScale = target.size.width > 0
+                            ? (CGFloat)CGImageGetWidth(presented) / target.size.width
+                            : layer.contentsScale;
+                        _upscaleLayer.contents = (id)presented;
+                        _upscaleLayer.hidden = NO;
+                        CGImageRelease(presented);
+                    }
                 }
             }
             CFRelease(image);
@@ -1116,20 +1163,75 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
         [super dealloc];
     }
 
+    - (void) wine_updateMetalScalingFilter
+    {
+        if (![self.layer isKindOfClass:[CAMetalLayer class]]) return;
+        CAMetalLayer *metalLayer = (CAMetalLayer *)self.layer;
+        if (!wgdi_sharp_fullscreen_enabled())
+        {
+            metalLayer.magnificationFilter = kCAFilterNearest;
+            return;
+        }
+        CGSize drawable = metalLayer.drawableSize;
+        CGRect physical = [self convertRectToBacking:self.bounds];
+        NSUInteger dw = (NSUInteger)llround(drawable.width);
+        NSUInteger dh = (NSUInteger)llround(drawable.height);
+        NSUInteger pw = (NSUInteger)llround(physical.size.width);
+        NSUInteger ph = (NSUInteger)llround(physical.size.height);
+        BOOL exactInteger = dw > 0 && dh > 0 && pw >= dw && ph >= dh &&
+            (pw % dw) == 0 && (ph % dh) == 0;
+        metalLayer.magnificationFilter = exactInteger ? kCAFilterNearest : kCAFilterLinear;
+        metalLayer.minificationFilter = kCAFilterLinear;
+    }
+
+    - (void) setFrameSize:(NSSize)newSize
+    {
+        [super setFrameSize:newSize];
+        [self wine_updateMetalScalingFilter];
+    }
+
+    - (void) viewDidChangeBackingProperties
+    {
+        [super viewDidChangeBackingProperties];
+        [self wine_updateMetalScalingFilter];
+    }
+
     - (void) setRetinaMode:(BOOL)mode
     {
         self.layer.contentsScale = mode ? 2.0 : 1.0;
+        [self wine_updateMetalScalingFilter];
         [super setRetinaMode:mode];
     }
+
+static BOOL wine_srgb_colorspace_enabled(void)
+{
+    static int enabled = -1;
+    if (enabled == -1)
+    {
+        const char *env = getenv("WINE_MACOS_SRGB_COLORSPACE");
+        enabled = (!env || strcmp(env, "0") != 0) ? 1 : 0;
+    }
+    return enabled != 0;
+}
 
     - (CALayer*) makeBackingLayer
     {
         CAMetalLayer *layer = [WineMetalLayer layer];   /* CW HACK 22435 */
         layer.device = _device;
         layer.framebufferOnly = YES;
-        layer.magnificationFilter = kCAFilterNearest;
+        layer.magnificationFilter = wgdi_sharp_fullscreen_enabled() ? kCAFilterLinear : kCAFilterNearest;
+        layer.minificationFilter = kCAFilterLinear;
         layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
         layer.contentsScale = retina_on ? 2.0 : 1.0;
+        if (wine_srgb_colorspace_enabled())
+        {
+            CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (srgb)
+            {
+                layer.colorspace = srgb;
+                CGColorSpaceRelease(srgb);
+            }
+        }
         return layer;
     }
 
@@ -1184,6 +1286,8 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
         [window setDelegate:window];
         [window setBackgroundColor:[NSColor clearColor]];
         [window setOpaque:NO];
+        if (wine_srgb_colorspace_enabled())
+            [window setColorSpace:[NSColorSpace sRGBColorSpace]];
         window.hwnd = hwnd;
         window.queue = queue;
         window->savedContentMinSize = NSZeroSize;
@@ -2067,6 +2171,21 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
                                forWindow:self];
     }
 
+    - (BOOL) isFullscreenPresentation
+    {
+        return fullscreen ||
+               !CGRectIsEmpty(self.fullscreenContentRect) ||
+               ([self styleMask] & NSWindowStyleMaskFullScreen) != 0;
+    }
+
+    - (void) updateOpaqueBackgroundColor
+    {
+        BOOL fs = [self isFullscreenPresentation];
+        if ([self isOpaque])
+            [self setBackgroundColor:(fs ? [NSColor blackColor] : [NSColor windowBackgroundColor])];
+        self.contentView.layer.backgroundColor = fs ? CGColorGetConstantColor(kCGColorBlack) : NULL;
+    }
+
     - (void) updateFullscreen
     {
         NSRect contentRect = [self contentRectForFrameRect:self.wine_fractionalFrame];
@@ -2077,6 +2196,7 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
             WineApplicationController* controller = [WineApplicationController sharedController];
 
             fullscreen = nowFullscreen;
+            [self updateOpaqueBackgroundColor];
             if ([self isVisible] && [self isOnActiveSpace])
                 [controller updateFullscreenWindows];
 
@@ -2229,8 +2349,8 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
         {
             self.shapeChangedSinceLastDraw = TRUE;
             [[self contentView] setNeedsDisplay:YES];
-            [self setBackgroundColor:[NSColor windowBackgroundColor]];
             [self setOpaque:YES];
+            [self updateOpaqueBackgroundColor];
         }
         else if ([self isOpaque] && self.needsTransparency)
         {
@@ -2238,6 +2358,7 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
             [[self contentView] setNeedsDisplay:YES];
             [self setBackgroundColor:[NSColor clearColor]];
             [self setOpaque:NO];
+            self.contentView.layer.backgroundColor = NULL;
         }
     }
 
@@ -2627,10 +2748,16 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
     {
         // If a window is sized to completely cover a screen, then it's in
         // full-screen mode.  In that case, we don't allow NSWindow to constrain
-        // it.
+        // it.  Also avoid clamping full-width windows transitioning in/out of
+        // fullscreen against the Dock/menu bar, which desyncs Cocoa from Win32.
         NSArray* screens = [NSScreen screens];
         NSRect contentRect = [self contentRectForFrameRect:frameRect];
+        NSScreen* targetScreen = screen ? screen : [self screen];
+        BOOL fullWidthNearFullscreen = targetScreen &&
+            NSWidth(contentRect) >= NSWidth([targetScreen frame]) - 1.0 &&
+            NSHeight(contentRect) >= NSHeight([targetScreen visibleFrame]) - 1.0;
         if (!screen_covered_by_rect(contentRect, screens) &&
+            !fullWidthNearFullscreen &&
             frame_intersects_screens(frameRect, screens))
             frameRect = [super constrainFrameRect:frameRect toScreen:screen];
         return frameRect;
@@ -3010,6 +3137,7 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
     - (void) setMask:(CGRect)rect
     {
         self.fullscreenContentRect = rect;
+        [self updateOpaqueBackgroundColor];
         [self.contentView setNeedsDisplay:YES];
         /* Draw black bars to cover every part of the window except for 'rect'.
          * Intended for use on a window covering the full screen.
@@ -3029,6 +3157,7 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
         shapeLayer.geometryFlipped = self.contentView.layer.geometryFlipped;
         shapeLayer.anchorPoint = self.contentView.layer.anchorPoint;
         shapeLayer.fillColor = CGColorGetConstantColor(kCGColorBlack);
+        shapeLayer.zPosition = 900;
 
         CGMutablePathRef path = CGPathCreateMutable();
         /* left/right */
@@ -3258,6 +3387,7 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
     {
         enteringFullScreen = FALSE;
         enteredFullScreenTime = [[NSProcessInfo processInfo] systemUptime];
+        [self updateOpaqueBackgroundColor];
         [self windowDidResize:nil];
         [[WineApplicationController sharedController] refreshCursorClipping];
         if (pendingOrderOut)
@@ -3267,8 +3397,10 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
     - (void) windowDidExitFullScreen:(NSNotification*)notification
     {
         exitingFullScreen = FALSE;
+        [self updateOpaqueBackgroundColor];
         [self setFrameAndWineFrame:nonFullscreenFrame];
         [self windowDidResize:nil];
+        [[WineApplicationController sharedController] refreshCursorClipping];
         if (pendingOrderOut)
             [self doOrderOut];
     }
@@ -3352,6 +3484,9 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
 
         [[[self contentView] inputContext] invalidateCharacterCoordinates];
         [self updateFullscreen];
+        if (!CGRectIsEmpty(self.fullscreenContentRect) &&
+            (!self.contentViewMaskLayer || !CGRectEqualToRect(self.contentViewMaskLayer.bounds, self.contentView.layer.bounds)))
+            [self setMask:self.fullscreenContentRect];
         [[WineApplicationController sharedController] refreshCursorClipping];
     }
 
@@ -3848,7 +3983,10 @@ void macdrv_window_set_color_image(macdrv_window w, CGImageRef image, CGRect rec
 
         [view setColorImage:image];
         [view setSurfaceRect:cgrect_mac_from_win(rect)];
-        [view setNeedsDisplayInRect:NSRectFromCGRect(cgrect_mac_from_win(dirty))];
+        if (window.logicalSurfaceSize.width > 0 && window.logicalSurfaceSize.height > 0)
+            [view setNeedsDisplay:YES];
+        else
+            [view setNeedsDisplayInRect:NSRectFromCGRect(cgrect_mac_from_win(dirty))];
 
         CGImageRelease(image);
     });
@@ -3951,9 +4089,25 @@ void macdrv_set_window_mask(macdrv_window w, CGRect rect)
 @autoreleasepool
 {
     WineWindow* window = (WineWindow*)w;
+    CGRect mac_rect = cgrect_mac_from_win(rect);
 
     OnMainThread(^{
-        [window setMask:rect];
+        [window setMask:mac_rect];
+    });
+}
+}
+
+/***********************************************************************
+ *              macdrv_set_window_logical_size
+ */
+void macdrv_set_window_logical_size(macdrv_window w, CGSize size)
+{
+@autoreleasepool
+{
+    WineWindow* window = (WineWindow*)w;
+
+    OnMainThread(^{
+        window.logicalSurfaceSize = size;
     });
 }
 }

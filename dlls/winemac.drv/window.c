@@ -119,7 +119,7 @@ static struct macdrv_window_features get_cocoa_window_features(struct macdrv_win
     struct macdrv_window_features wf = {0};
 
     if (ex_style & WS_EX_NOACTIVATE) wf.prevents_app_activation = TRUE;
-    if (EqualRect(&data->rects.window, &data->rects.visible)) return wf;
+    if (data->fullscreen || EqualRect(&data->rects.window, &data->rects.visible)) return wf;
 
     /* CrossOver Hack #16933 */
     if (is_main_quicken_window(data->hwnd))
@@ -1686,6 +1686,7 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
                              const struct window_rects *new_rects, struct window_surface *surface)
 {
     BOOL fullscreen = !!(swp_flags & WINE_SWP_FULLSCREEN);
+    BOOL old_fullscreen;
     struct macdrv_thread_data *thread_data;
     struct macdrv_win_data *data;
     unsigned int new_style = NtUserGetWindowLongW(hwnd, GWL_STYLE);
@@ -1695,6 +1696,8 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
 
     thread_data = macdrv_thread_data();
 
+    old_fullscreen = data->fullscreen;
+    data->fullscreen = fullscreen;
     old_rects = data->rects;
     data->rects = *new_rects;
 
@@ -1734,15 +1737,41 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
         }
     }
 
-    if (fullscreen || fullscreen != data->fullscreen)
+    if (fullscreen || fullscreen != old_fullscreen)
     {
-        RECT mask_rect = data->rects.window;
+        RECT mask_rect;
         CGRect rect = CGRectZero;
-        OffsetRect(&mask_rect, -data->rects.visible.left, -data->rects.visible.top);
-        if (fullscreen && !EqualRect(&data->rects.window, &data->rects.visible))
+        CGSize logical_size = CGSizeZero;
+        mask_rect.left   = max(data->rects.window.left,   data->rects.visible.left);
+        mask_rect.top    = max(data->rects.window.top,    data->rects.visible.top);
+        mask_rect.right  = min(data->rects.window.right,  data->rects.visible.right);
+        mask_rect.bottom = min(data->rects.window.bottom, data->rects.visible.bottom);
+        if (fullscreen && mask_rect.right > mask_rect.left && mask_rect.bottom > mask_rect.top &&
+            !EqualRect(&mask_rect, &data->rects.visible))
+        {
+            OffsetRect(&mask_rect, -data->rects.visible.left, -data->rects.visible.top);
             rect = cgrect_from_rect(mask_rect);
+        }
+        if (fullscreen)
+        {
+            RECT logical_rect;
+            if (NtUserGetWindowRect(hwnd, &logical_rect, NtUserGetDpiForWindow(hwnd)))
+            {
+                MONITORINFO mon_info = {.cbSize = sizeof(mon_info)};
+                if (NtUserGetMonitorInfo(NtUserMonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mon_info))
+                {
+                    logical_rect.left   = max(logical_rect.left,   mon_info.rcMonitor.left);
+                    logical_rect.top    = max(logical_rect.top,    mon_info.rcMonitor.top);
+                    logical_rect.right  = min(logical_rect.right,  mon_info.rcMonitor.right);
+                    logical_rect.bottom = min(logical_rect.bottom, mon_info.rcMonitor.bottom);
+                }
+                if (logical_rect.right > logical_rect.left && logical_rect.bottom > logical_rect.top)
+                    logical_size = CGSizeMake(logical_rect.right - logical_rect.left,
+                                              logical_rect.bottom - logical_rect.top);
+            }
+        }
+        macdrv_set_window_logical_size(data->cocoa_window, logical_size);
         macdrv_set_window_mask(data->cocoa_window, rect);
-        data->fullscreen = fullscreen;
     }
 
 done:
