@@ -255,7 +255,7 @@
         "Copyright 1996, 2004 Alexandre Julliard",
         "Copyright 2008 Jeff Zaroyko"
       ],
-      "sha256": "8fb37446ea48d17881f83135f5c5a28ef12558b4d11f86eeec5dea34ba148b08"
+      "sha256": "8549ec1dfb19c2c77c962be7490db3bf235f8950d04d1cc4d47388ec49a2772c"
     },
     {
       "file": "dlls/kernelbase/process.c",
@@ -325,7 +325,7 @@
       "original_copyright_notices": [
         "Copyright 2017 Nikolay Sivov"
       ],
-      "sha256": "2b2625830aaf878c17fc22f5fdd29d84afdd2b67e5c1eeb69b10885b6545f7c0"
+      "sha256": "8ba8db08c14bb4121ea1169565f06979561a69c613a1fa78fb03d13eaedb3948"
     },
     {
       "file": "dlls/mf/tests/mf.c",
@@ -422,7 +422,7 @@
       "original_copyright_notices": [
         "Copyright 2024 Rémi Bernon for CodeWeavers"
       ],
-      "sha256": "aae50919dc40a71bfbe0a59ac970fcfc5f077abf25f7d9cd425cf486f9bebd8f"
+      "sha256": "5219d6b5dad72311fc72a46277258ced74181024fe7ffbc7b63f86875cd53b3a"
     },
     {
       "file": "dlls/msauddecmft/msauddecmft.c",
@@ -707,7 +707,7 @@
         "Copyright 1993, 1994, 1995, 2001, 2004, 2005, 2008 Alexandre Julliard",
         "Copyright 1996, 1997, 1999 Alex Korobka"
       ],
-      "sha256": "c19a9794f76a1eb3525a7990d92a9c9d2eb4ac953ca8b77197987361d4e9a9cb"
+      "sha256": "a4c983b31828a60a4dade0268fe62242d03ecdc1d2cf996a84e945426f8f2721"
     },
     {
       "file": "dlls/win32u/input.c",
@@ -751,7 +751,7 @@
         "Copyright 2019 Zhiyi Zhang for CodeWeavers",
         "Copyright 2021 Jacek Caban for CodeWeavers"
       ],
-      "sha256": "1c2e1f2a33ae6005e3e96d82213f84237f3759f36f9104184c19a41a772d63c7"
+      "sha256": "170ab54b119e8e138168d7fa966b21deb40ec004cd06ef8021fee493ee37c0e4"
     },
     {
       "file": "dlls/win32u/vulkan.c",
@@ -767,7 +767,7 @@
       "original_copyright_notices": [
         "Copyright 2021 Jacek Caban for CodeWeavers"
       ],
-      "sha256": "e4534dbc6d95e57187fe95bb7bbe1eb92c6c635f034805e8584ace2fd94516cc"
+      "sha256": "408963524ea8f4c795071b79adec421987f9cdccc0f9cd04fe006594df983311"
     },
     {
       "file": "dlls/win32u/window.c",
@@ -930,7 +930,7 @@
       "original_copyright_notices": [
         "Copyright 2024 Rémi Bernon for CodeWeavers"
       ],
-      "sha256": "e98d3c59d38a017336a77e61b1f4784a9feec13e8bead2b0c9d5056f27247305"
+      "sha256": "e0739c4bf93e881a96b0c4906669c9e216ffd68cefb05835a268b4ef409a1932"
     },
     {
       "file": "dlls/winedmo/unix_media_type.c",
@@ -1091,7 +1091,7 @@
       "original_copyright_notices": [
         "Copyright 2011, 2012, 2013 Ken Thomases for CodeWeavers Inc."
       ],
-      "sha256": "9c31a0b3ccf62153d873d867927f95af34df89b558f7dfa76c2b1987a80925fb"
+      "sha256": "38fdc0c2641ad9f78efa205d8b03f699dbafa156fdf4539ec4cc2e1cc0e7e4ba"
     },
     {
       "file": "dlls/winemac.drv/cocoa_cursorclipping.h",
@@ -1115,7 +1115,7 @@
       "file": "dlls/winemac.drv/cocoa_gl_temporal.h",
       "modification_date": "2026-11-24",
       "original_copyright_notices": [],
-      "sha256": "d4b4b70b5823c7ac5698e298b295182b656cc0d013a3e0c34d026b1902fcae99"
+      "sha256": "251e0dea28414224719701763af3fc656c8a5bf508b5e68bd5f2268c28f88ae9"
     },
     {
       "file": "dlls/winemac.drv/cocoa_opengl.h",
@@ -1131,7 +1131,7 @@
       "original_copyright_notices": [
         "Copyright 2012, 2013 Ken Thomases for CodeWeavers Inc."
       ],
-      "sha256": "3ec120a5c8574a531c58dc3c3427e78b15d48ef6b5e976d3363b9f2025251c17"
+      "sha256": "06746dfd37aad93e6cacaa4b77b849136f1b5a7eab3a578f384e86be0cd0512c"
     },
     {
       "file": "dlls/winemac.drv/cocoa_region_picker.h",
@@ -1159,7 +1159,7 @@
       "file": "dlls/winemac.drv/cocoa_upscaler.h",
       "modification_date": "2026-11-24",
       "original_copyright_notices": [],
-      "sha256": "2621fde3fefbfa6876153c842af4471e761de221e8c1df678678fd963c35008a"
+      "sha256": "dac1c62eff640c1c284918d5921b37f69f036ef4d1e0e01f9f5826a2b543014b"
     },
     {
       "file": "dlls/winemac.drv/cocoa_upscaler.m",
@@ -1167,7 +1167,7 @@
       "original_copyright_notices": [
         "Copyright 2026 GE-Proton macOS Wine PoC contributors"
       ],
-      "sha256": "5e0e193758563a9e8aa7d8f69b080b0ed20f8639af517007d0bf5469818d93c5"
+      "sha256": "7387b1d8a9de6b11ac308ef67074b3c6eda7a00ba39463c6a58bbbad07c9cf31"
     },
     {
       "file": "dlls/winemac.drv/cocoa_vmr7.h",
@@ -1189,7 +1189,7 @@
       "original_copyright_notices": [
         "Copyright 2011, 2012, 2013 Ken Thomases for CodeWeavers Inc."
       ],
-      "sha256": "10cea263cff1ca0bf306e319429a458be7303e70826fe1f60a5e8a6a774c719a"
+      "sha256": "1271773f8af10e4dfdeecd56165675272a2fe37b02663042ea04f434c5e24dcd"
     },
     {
       "file": "dlls/winemac.drv/gdi.c",
@@ -1206,7 +1206,7 @@
       "original_copyright_notices": [
         "Copyright 2011, 2012, 2013 Ken Thomases for CodeWeavers Inc."
       ],
-      "sha256": "64c9c50976f4e61a637c6e1d5e932541d4052aa09f6cdb330689d133df52e647"
+      "sha256": "3c2a4ef8f17572d9fa77c1a1b4b75fea911cfa6794b4388eabe911ec8dccfaf8"
     },
     {
       "file": "dlls/winemac.drv/mouse.c",
@@ -1225,7 +1225,7 @@
         "Copyright 2012 Alexandre Julliard",
         "Copyright 2012, 2013 Ken Thomases for CodeWeavers Inc."
       ],
-      "sha256": "7c451a7524468197afea558a3189d091752492da37ee17d2328b0a97e4e384db"
+      "sha256": "958269b43f3f98ce39b83c2d3f8e9f04019c818199e397e7ad07c08d3735ed73"
     },
     {
       "file": "dlls/winemac.drv/window.c",
@@ -1236,7 +1236,7 @@
         "Copyright 1995, 1996 Alex Korobka",
         "Copyright 2011, 2012, 2013 Ken Thomases for CodeWeavers Inc."
       ],
-      "sha256": "37ea3561a9f8c70adb1f223674b8a1885dd1e67c39a925ea82eb696e334a7225"
+      "sha256": "29ed0e1e4b84ccfac6b0ed1f033329fc4d5487e8348231c993c303118fb28779"
     },
     {
       "file": "dlls/winemac.drv/wine_gdi_exclusions.h",

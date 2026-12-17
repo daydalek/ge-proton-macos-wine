@@ -3135,10 +3135,83 @@
         "Copyright 2012 Alexandre Julliard",
         "Copyright 2012, 2013 Ken Thomases for CodeWeavers Inc."
       ]
+    },
+    {
+      "patch": "patches/crossover/macos-emulated-gdi-logical-size.patch",
+      "source_file": "dlls/win32u/sysparams.c",
+      "license": "LGPL-2.1-or-later",
+      "evidence": "file header",
+      "source_origin": "CrossOver 26.3 with ordered project patches",
+      "source_sha256": "170ab54b119e8e138168d7fa966b21deb40ec004cd06ef8021fee493ee37c0e4",
+      "copyright_notices": [
+        "Copyright 1994 Alexandre Julliard",
+        "Copyright 2019 Zhiyi Zhang for CodeWeavers",
+        "Copyright 2021 Jacek Caban for CodeWeavers"
+      ]
+    },
+    {
+      "patch": "patches/crossover/macos-emulated-gdi-logical-size.patch",
+      "source_file": "dlls/winemac.drv/cocoa_window.m",
+      "license": "LGPL-2.1-or-later",
+      "evidence": "file header",
+      "source_origin": "CrossOver 26.3 with ordered project patches",
+      "source_sha256": "1271773f8af10e4dfdeecd56165675272a2fe37b02663042ea04f434c5e24dcd",
+      "copyright_notices": [
+        "Copyright 2011, 2012, 2013 Ken Thomases for CodeWeavers Inc."
+      ]
+    },
+    {
+      "patch": "patches/crossover/macos-emulated-gdi-logical-size.patch",
+      "source_file": "dlls/winemac.drv/macdrv_cocoa.h",
+      "license": "LGPL-2.1-or-later",
+      "evidence": "file header",
+      "source_origin": "CrossOver 26.3 with ordered project patches",
+      "source_sha256": "3c2a4ef8f17572d9fa77c1a1b4b75fea911cfa6794b4388eabe911ec8dccfaf8",
+      "copyright_notices": [
+        "Copyright 2011, 2012, 2013 Ken Thomases for CodeWeavers Inc."
+      ]
+    },
+    {
+      "patch": "patches/crossover/macos-emulated-gdi-logical-size.patch",
+      "source_file": "dlls/winemac.drv/surface.c",
+      "license": "LGPL-2.1-or-later",
+      "evidence": "file header",
+      "source_origin": "CrossOver 26.3 with ordered project patches",
+      "source_sha256": "2e02442618bbb268353e17014ef64dd6fc4c19eddfa7a5e471871d734dba2bad",
+      "copyright_notices": [
+        "Copyright 1993, 1994, 2011 Alexandre Julliard",
+        "Copyright 2006 Damjan Jovanovic",
+        "Copyright 2012, 2013 Ken Thomases for CodeWeavers, Inc."
+      ]
+    },
+    {
+      "patch": "patches/crossover/macos-emulated-gdi-logical-size.patch",
+      "source_file": "dlls/winemac.drv/window.c",
+      "license": "LGPL-2.1-or-later",
+      "evidence": "file header",
+      "source_origin": "CrossOver 26.3 with ordered project patches",
+      "source_sha256": "29ed0e1e4b84ccfac6b0ed1f033329fc4d5487e8348231c993c303118fb28779",
+      "copyright_notices": [
+        "Copyright 1993, 1994, 1995, 1996, 2001 Alexandre Julliard",
+        "Copyright 1993 David Metcalfe",
+        "Copyright 1995, 1996 Alex Korobka",
+        "Copyright 2011, 2012, 2013 Ken Thomases for CodeWeavers Inc."
+      ]
+    },
+    {
+      "patch": "patches/crossover/macos-emulated-gdi-logical-size.patch",
+      "source_file": "include/wine/gdi_driver.h",
+      "license": "LGPL-2.1-or-later",
+      "evidence": "file header",
+      "source_origin": "CrossOver 26.3 with ordered project patches",
+      "source_sha256": "b3739e5db5732fc9c7d22398791ff9989515147a76f74f0647a15e815df53c92",
+      "copyright_notices": [
+        "Copyright 2011 Alexandre Julliard"
+      ]
     }
   ],
   "counts": {
-    "LGPL-2.1-or-later": 275,
+    "LGPL-2.1-or-later": 281,
     "LicenseRef-Autoconf-generated-permissive": 1,
     "GPL-2.0-only WITH Linux-syscall-note": 2
   },
@@ -3180,7 +3253,7 @@
     "patches/wine-ge/ddraw-external-mode-loss.patch": "3fa1bea92474b7d277dfb2d35d6899c1aad2b99a21da48438b0b45aee4dee8bc",
     "patches/wine-ge/ddraw-windowed-swapchain-mode-size.patch": "fe0fc0de1ff0b07ddfaaa29bfc047e95c76c1c26831fdec5702cf70bd050c686",
     "patches/wine-ge/macos-metalfx-spatial.patch": "2601c79bd715d5e4833271838961410f7292376fe6527aacfb94a122b6fb56b3",
-    "patches/wine-ge/macos-gdi-upscalers.patch": "3552a2e696ac133198f5d19119f213053709856ff79330718761a59dbc07d0d0",
+    "patches/wine-ge/macos-gdi-upscalers.patch": "ce7673200cc1872ea4a58471c4fd42364265a68cc886dd47466bb66ef4b57140",
     "patches/crossover/mfreadwrite-d3d11-allocator-attributes.patch": "0e5264ebd573ffd6f05fbc4d6f91c7c0391335b9fc3f9f715615ee04b44ef46f",
     "patches/crossover/winedmo-decoder-output-allocator-attributes.patch": "f363f99caba055b9091e6fdc49a8976ace52e779ca97184081103f0e239ef369",
     "patches/crossover/quartz-vfs-probe-lifetime.patch": "2bc09520e95438cc76730897d183ca6d8f81502458a4b24db73dede9cf065fe2",
@@ -3199,6 +3272,7 @@
     "patches/crossover/macos-style-frame-sync.patch": "66ef82fdd6dcf74e4ea0cc2423f69e4733c61823409f26908f289d66e1954fdc",
     "patches/crossover/macos-emulate-modeset-resolution.patch": "8bbdb7b38a7536f95bbc92100b85f19e89b51703664ff67f8eea33f560b65bf8",
     "patches/wine-ge/macos-fullscreen-surface-black-padding.patch": "8e5e67e09ad267213ded39ce7360a19d1bd0b20461db463f0321aefa56033157",
-    "patches/crossover/macos-gdi-upscale-frontbuffer-present.patch": "c806db61f9868a166b3f9c31566eab94bbdf4fd970cee4935008255ce92ee2d3"
+    "patches/crossover/macos-gdi-upscale-frontbuffer-present.patch": "c806db61f9868a166b3f9c31566eab94bbdf4fd970cee4935008255ce92ee2d3",
+    "patches/crossover/macos-emulated-gdi-logical-size.patch": "654141b1e7a2c238f36b16fe38f5a2b69a34f7731ea83c10d636a0493c4a113e"
   }
 }
