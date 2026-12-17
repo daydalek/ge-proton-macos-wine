@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>downloadURL</key>
-	<string>https://github.com/daydalek/ge-proton-macos-wine/releases/download/v0.1.16/Libraries.tar.gz</string>
+	<string>https://github.com/daydalek/ge-proton-macos-wine/releases/download/v0.1.17/Libraries.tar.gz</string>
 	<key>dxvkVersion</key>
 	<string>1.10.3</string>
 	<key>gptkCapable</key>
 	<true/>
 	<key>sha256</key>
-	<string>81bfd72eede71d6ed6025f6571d183c774a609d127292f203b65735ccb775174</string>
+	<string>5036768ec970f5bc290c49718062ccd98fa4ce8ca4530371a7113b935c04bc82</string>
 	<key>version</key>
 	<dict>
 		<key>major</key>
@@ -17,7 +17,7 @@
 		<key>minor</key>
 		<integer>0</integer>
 		<key>patch</key>
-		<integer>85</integer>
+		<integer>87</integer>
 	</dict>
 </dict>
 </plist>
