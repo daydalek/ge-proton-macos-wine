@@ -1742,6 +1742,7 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
         RECT mask_rect;
         CGRect rect = CGRectZero;
         CGSize logical_size = CGSizeZero;
+        BOOL use_gdi_logical = FALSE;
         mask_rect.left   = max(data->rects.window.left,   data->rects.visible.left);
         mask_rect.top    = max(data->rects.window.top,    data->rects.visible.top);
         mask_rect.right  = min(data->rects.window.right,  data->rects.visible.right);
@@ -1754,23 +1755,35 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
         }
         if (fullscreen)
         {
-            RECT logical_rect;
-            if (NtUserGetWindowRect(hwnd, &logical_rect, NtUserGetDpiForWindow(hwnd)))
+            DEVMODEW mode;
+            if (get_emulated_display_mode(&mode) && mode.dmPelsWidth && mode.dmPelsHeight)
             {
-                MONITORINFO mon_info = {.cbSize = sizeof(mon_info)};
-                if (NtUserGetMonitorInfo(NtUserMonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mon_info))
+                logical_size = CGSizeMake(mode.dmPelsWidth, mode.dmPelsHeight);
+                use_gdi_logical = TRUE;
+            }
+            else
+            {
+                RECT logical_rect;
+                if (NtUserGetWindowRect(hwnd, &logical_rect, NtUserGetDpiForWindow(hwnd)))
                 {
-                    logical_rect.left   = max(logical_rect.left,   mon_info.rcMonitor.left);
-                    logical_rect.top    = max(logical_rect.top,    mon_info.rcMonitor.top);
-                    logical_rect.right  = min(logical_rect.right,  mon_info.rcMonitor.right);
-                    logical_rect.bottom = min(logical_rect.bottom, mon_info.rcMonitor.bottom);
+                    MONITORINFO mon_info = {.cbSize = sizeof(mon_info)};
+                    if (NtUserGetMonitorInfo(NtUserMonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mon_info))
+                    {
+                        logical_rect.left   = max(logical_rect.left,   mon_info.rcMonitor.left);
+                        logical_rect.top    = max(logical_rect.top,    mon_info.rcMonitor.top);
+                        logical_rect.right  = min(logical_rect.right,  mon_info.rcMonitor.right);
+                        logical_rect.bottom = min(logical_rect.bottom, mon_info.rcMonitor.bottom);
+                    }
+                    if (logical_rect.right > logical_rect.left && logical_rect.bottom > logical_rect.top)
+                        logical_size = CGSizeMake(logical_rect.right - logical_rect.left,
+                                                  logical_rect.bottom - logical_rect.top);
                 }
-                if (logical_rect.right > logical_rect.left && logical_rect.bottom > logical_rect.top)
-                    logical_size = CGSizeMake(logical_rect.right - logical_rect.left,
-                                              logical_rect.bottom - logical_rect.top);
             }
         }
-        macdrv_set_window_logical_size(data->cocoa_window, logical_size);
+        if (use_gdi_logical)
+            macdrv_set_window_gdi_logical_size(data->cocoa_window, logical_size);
+        else
+            macdrv_set_window_logical_size(data->cocoa_window, logical_size);
         macdrv_set_window_mask(data->cocoa_window, rect);
     }
 

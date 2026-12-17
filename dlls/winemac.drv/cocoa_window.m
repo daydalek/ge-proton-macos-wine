@@ -429,6 +429,7 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
 @property (retain, nonatomic) CAShapeLayer* contentViewMaskLayer;
 @property (nonatomic) CGRect fullscreenContentRect;
 @property (nonatomic) CGSize logicalSurfaceSize;
+@property (nonatomic) BOOL preserveGDISurfaceSize;
 
     - (void) setShape:(CGPathRef)newShape;
 
@@ -551,8 +552,12 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
         if (window.closing)
             return;
 
+        BOOL allowGDICrop = !_everHadGLContext || (window.preserveGDISurfaceSize && ![self hasActiveGLContext]);
+        BOOL allowGDIPresentation = (!_everHadGLContext && ![self hasGLDescendant]) ||
+            (window.preserveGDISurfaceSize && ![self hasActiveGLDescendant]);
+
         imageRect = layer.bounds;
-        if (!CGRectIsEmpty(window.fullscreenContentRect) && !_everHadGLContext)
+        if (!CGRectIsEmpty(window.fullscreenContentRect) && allowGDICrop)
         {
             /* GDI surfaces start at the logical window origin. The fullscreen
              * mask describes the centered physical content area. Crop away
@@ -567,9 +572,10 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
         imageRect.size.width *= layer.contentsScale;
         imageRect.size.height *= layer.contentsScale;
 
-        if (!_everHadGLContext && colorImage &&
+        if (allowGDICrop && colorImage &&
             window.logicalSurfaceSize.width > 0 && window.logicalSurfaceSize.height > 0 &&
-            (CGImageGetWidth(colorImage) < (size_t)ceil(imageRect.size.width) ||
+            (window.preserveGDISurfaceSize ||
+             CGImageGetWidth(colorImage) < (size_t)ceil(imageRect.size.width) ||
              CGImageGetHeight(colorImage) < (size_t)ceil(imageRect.size.height)))
         {
             CGFloat lw = MIN(window.logicalSurfaceSize.width, (CGFloat)CGImageGetWidth(colorImage));
@@ -588,13 +594,14 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
             layer.contents = (id)image;
             /* The original surface keeps its Wine pixel coordinates. Only the
              * presentation sublayer receives a physical-resolution image. */
-            if (!_everHadGLContext && ![self hasGLDescendant] && ![self wine_sharesMetalPresentation] &&
+            if (allowGDIPresentation && ![self wine_sharesMetalPresentation] &&
                 !shapeImage && !window.usePerPixelAlpha)
             {
                 CGFloat sourceScale = layer.contentsScale;
                 BOOL fullscreenPresentation = window.fullscreen ||
                     !CGRectIsEmpty(window.fullscreenContentRect) ||
                     (window.styleMask & NSWindowStyleMaskFullScreen);
+                BOOL presentedUpscaled = NO;
                 if ([WineGDIUpscaler enabled])
                 {
                     CGRect target = wgdi_presentation_frame(CGImageGetWidth(image),
@@ -615,7 +622,11 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
                                                        needsDisplay:^{ [self setNeedsDisplay:YES]; }];
                         BOOL temporalPresented = [_gdiUpscaler presentImage:image inLayer:layer frame:target
                             width:width height:height needsDisplay:^{ [self setNeedsDisplay:YES]; }];
-                        if (!temporalPresented)
+                        if (temporalPresented)
+                        {
+                            presentedUpscaled = YES;
+                        }
+                        else
                         {
                             CGImageRef scaled = [_gdiUpscaler copyScaledImage:image width:width height:height
                                 needsDisplay:^{ [self setNeedsDisplay:YES]; }];
@@ -633,15 +644,18 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
                                 _upscaleLayer.magnificationFilter = kCAFilterLinear;
                                 _upscaleLayer.minificationFilter = kCAFilterLinear;
                                 _upscaleLayer.frame = target;
-                                _upscaleLayer.contentsScale = width / target.size.width;
+                                _upscaleLayer.contentsScale = target.size.width > 0
+                                    ? (CGFloat)CGImageGetWidth(scaled) / target.size.width
+                                    : layer.contentsScale;
                                 _upscaleLayer.contents = (id)scaled;
                                 _upscaleLayer.hidden = NO;
                                 CGImageRelease(scaled);
+                                presentedUpscaled = YES;
                             }
                         }
                     }
                 }
-                else if (fullscreenPresentation && wgdi_sharp_fullscreen_enabled())
+                if (!presentedUpscaled && fullscreenPresentation && wgdi_sharp_fullscreen_enabled())
                 {
                     CGRect target = wgdi_presentation_frame(CGImageGetWidth(image),
                         CGImageGetHeight(image), sourceScale, YES,
@@ -769,6 +783,25 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
     - (void) updateGLContexts
     {
         [self updateGLContexts:NO];
+    }
+
+    - (BOOL) hasActiveGLContext
+    {
+        return glContexts.count > 0 || pendingGlContexts.count > 0;
+    }
+
+    - (BOOL) hasActiveGLDescendant
+    {
+        if ([self isHidden])
+            return NO;
+        if ([self hasActiveGLContext])
+            return YES;
+        for (WineContentView* view in [self subviews])
+        {
+            if ([view isKindOfClass:[WineContentView class]] && [view hasActiveGLDescendant])
+                return YES;
+        }
+        return NO;
     }
 
     - (BOOL) _hasGLDescendant
@@ -4107,7 +4140,25 @@ void macdrv_set_window_logical_size(macdrv_window w, CGSize size)
     WineWindow* window = (WineWindow*)w;
 
     OnMainThread(^{
+        window.preserveGDISurfaceSize = NO;
+        if (!CGSizeEqualToSize(window.logicalSurfaceSize, size))
+            window.logicalSurfaceSize = size;
+    });
+}
+}
+
+void macdrv_set_window_gdi_logical_size(macdrv_window w, CGSize size)
+{
+@autoreleasepool
+{
+    WineWindow* window = (WineWindow*)w;
+
+    OnMainThreadAsync(^{
         window.logicalSurfaceSize = size;
+        /* A GDI surface can coexist with a window which once had an OpenGL
+         * context. Its explicit logical size still describes the valid pixels
+         * and must not be discarded by the GL fallback in updateLayer. */
+        window.preserveGDISurfaceSize = YES;
     });
 }
 }

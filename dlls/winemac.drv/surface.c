@@ -48,6 +48,8 @@ struct macdrv_window_surface
     struct window_surface   header;
     macdrv_window           window;
     CGDataProviderRef       provider;
+    CGSize                  last_gdi_logical_size;
+    BOOL                    has_gdi_logical_size;
 };
 
 static struct macdrv_window_surface *get_mac_surface(struct window_surface *surface);
@@ -83,8 +85,57 @@ static BOOL macdrv_surface_flush(struct window_surface *window_surface, const RE
 {
     struct macdrv_window_surface *surface = get_mac_surface(window_surface);
     CGImageAlphaInfo alpha_info = (window_surface->alpha_mask ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaNoneSkipFirst);
+    struct macdrv_win_data *data;
+    BOOL fullscreen = FALSE;
     CGColorSpaceRef colorspace;
     CGImageRef image;
+
+    /* Emulated mode setting keeps the native window and surface at the host
+     * resolution while a legacy GDI application continues to render at its
+     * requested mode. Preserve that logical size for the Cocoa presenter so
+     * it crops the unused surface padding before aspect-fit scaling. */
+    if ((data = get_win_data(window_surface->hwnd)))
+    {
+        fullscreen = data->fullscreen;
+        release_win_data(data);
+    }
+
+    if (fullscreen)
+    {
+        DEVMODEW mode;
+        if (get_emulated_display_mode(&mode) && mode.dmPelsWidth && mode.dmPelsHeight)
+        {
+            CGSize logical_size = CGSizeMake(mode.dmPelsWidth, mode.dmPelsHeight);
+            UINT dpi = NtUserGetDpiForWindow(window_surface->hwnd);
+            UINT monitor_dpi = NtUserGetWinMonitorDpi(window_surface->hwnd, MDT_DEFAULT);
+            if (dpi && monitor_dpi && monitor_dpi > dpi)
+            {
+                RECT win_rect;
+                if (NtUserGetWindowRect(window_surface->hwnd, &win_rect, dpi))
+                {
+                    int win_w = win_rect.right - win_rect.left;
+                    int win_h = win_rect.bottom - win_rect.top;
+                    if (win_w > 0 && win_h > 0 &&
+                        (color_info->bmiHeader.biWidth > ((win_w + 127) & ~127) ||
+                         abs(color_info->bmiHeader.biHeight) > ((win_h + 127) & ~127)))
+                    {
+                        logical_size = CGSizeMake((mode.dmPelsWidth * monitor_dpi + dpi / 2) / dpi,
+                                                  (mode.dmPelsHeight * monitor_dpi + dpi / 2) / dpi);
+                    }
+                }
+            }
+            if (!surface->has_gdi_logical_size || !CGSizeEqualToSize(surface->last_gdi_logical_size, logical_size))
+            {
+                macdrv_set_window_gdi_logical_size(surface->window, logical_size);
+                surface->last_gdi_logical_size = logical_size;
+                surface->has_gdi_logical_size = TRUE;
+            }
+        }
+    }
+    else
+    {
+        surface->has_gdi_logical_size = FALSE;
+    }
 
     colorspace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     image = CGImageCreate(color_info->bmiHeader.biWidth, abs(color_info->bmiHeader.biHeight), 8, 32,

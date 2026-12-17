@@ -15,6 +15,13 @@ ROOT = Path(__file__).resolve().parents[2]
 SERIES = ROOT / 'configs/crossover-patch-series.txt'
 FIX_PATCH = ROOT / 'patches/crossover/macos-emulate-modeset-resolution.patch'
 CLIP_PATCH = ROOT / 'patches/crossover/macos-mouse-capture-and-fullscreen-clip.patch'
+GDI_LOGICAL_PATCH = ROOT / 'patches/crossover/macos-emulated-gdi-logical-size.patch'
+SYSPARAMS = ROOT / 'dlls/win32u/sysparams.c'
+GDI_DRIVER = ROOT / 'include/wine/gdi_driver.h'
+SURFACE = ROOT / 'dlls/winemac.drv/surface.c'
+WINDOW = ROOT / 'dlls/winemac.drv/window.c'
+COCOA_WINDOW = ROOT / 'dlls/winemac.drv/cocoa_window.m'
+COCOA_HEADER = ROOT / 'dlls/winemac.drv/macdrv_cocoa.h'
 
 
 def extract_helpers() -> str:
@@ -145,11 +152,58 @@ class EmulateModesetResolutionTest(unittest.TestCase):
         entries = [line.strip() for line in SERIES.read_text().splitlines()
                    if line.strip() and not line.startswith('#')]
         self.assertIn('patches/crossover/macos-emulate-modeset-resolution.patch', entries)
+        self.assertIn('patches/crossover/macos-emulated-gdi-logical-size.patch', entries)
+        self.assertTrue(GDI_LOGICAL_PATCH.is_file())
         # The patch edits the WINE_EMULATE_MODESET block introduced by the
         # mouse-clip patch, so it must come after it in the series.
         self.assertGreater(
             entries.index('patches/crossover/macos-emulate-modeset-resolution.patch'),
             entries.index('patches/crossover/macos-mouse-capture-and-fullscreen-clip.patch'))
+        self.assertGreater(
+            entries.index('patches/crossover/macos-emulated-gdi-logical-size.patch'),
+            entries.index('patches/crossover/macos-emulate-modeset-resolution.patch'))
+
+    def test_gdi_fullscreen_uses_requested_mode(self):
+        sysparams = SYSPARAMS.read_text()
+        surface = SURFACE.read_text()
+        window = WINDOW.read_text()
+        driver = GDI_DRIVER.read_text()
+        cocoa = COCOA_WINDOW.read_text()
+        cocoa_header = COCOA_HEADER.read_text()
+
+        # Exported per-source emulated mode synced through the registry display cache.
+        self.assertIn('W32KAPI BOOL get_emulated_display_mode( DEVMODEW *mode );', driver)
+        self.assertIn('W32KAPI BOOL get_emulated_display_mode( DEVMODEW *mode )', sysparams)
+        self.assertIn('DEVMODEW emulated;', sysparams)
+        self.assertIn('source->emulated = source->current;', sysparams)
+        self.assertIn('if (emulate_modeset) source->emulated = *mode;', sysparams)
+        self.assertIn('primary->emulated.dmPelsWidth && primary->emulated.dmPelsHeight', sysparams)
+        self.assertNotIn('current_emulated_mode', sysparams)
+
+        # surface.c releases win_data before querying/dispatching to Cocoa to avoid deadlocks.
+        flush_start = surface.index('static BOOL macdrv_surface_flush')
+        flush_body = surface[flush_start:surface.index('CGImageCreate(', flush_start)]
+        self.assertIn('release_win_data(data);', flush_body)
+        self.assertIn('get_emulated_display_mode(&mode)', flush_body)
+        self.assertIn('macdrv_set_window_gdi_logical_size(surface->window, logical_size);', flush_body)
+        self.assertLess(flush_body.index('release_win_data(data);'),
+                        flush_body.index('get_emulated_display_mode(&mode)'))
+        self.assertIn('last_gdi_logical_size', surface)
+
+        # window.c preserves the emulated logical size on WindowPosChanged.
+        self.assertIn('get_emulated_display_mode(&mode)', window)
+        self.assertIn('macdrv_set_window_gdi_logical_size(data->cocoa_window, logical_size);', window)
+
+        # Cocoa presenter uses async dispatch and active-GL checks for both crop and presentation.
+        self.assertIn('extern void macdrv_set_window_gdi_logical_size', cocoa_header)
+        self.assertIn('window.preserveGDISurfaceSize = YES;', cocoa)
+        self.assertIn('window.preserveGDISurfaceSize = NO;', cocoa)
+        self.assertIn('hasActiveGLContext', cocoa)
+        self.assertIn('hasActiveGLDescendant', cocoa)
+        self.assertIn('BOOL allowGDICrop = !_everHadGLContext || (window.preserveGDISurfaceSize && ![self hasActiveGLContext]);', cocoa)
+        self.assertIn('BOOL allowGDIPresentation = (!_everHadGLContext && ![self hasGLDescendant]) ||', cocoa)
+        gdi_setter = cocoa[cocoa.index('void macdrv_set_window_gdi_logical_size'):]
+        self.assertIn('OnMainThreadAsync(^{', gdi_setter)
 
     def test_helpers_behavior(self):
         cc = shutil.which('clang') or shutil.which('cc')

@@ -126,6 +126,7 @@ struct source
     UINT monitor_count;
     UINT mode_count;
     DEVMODEW current;
+    DEVMODEW emulated;
     DEVMODEW physical;
     DEVMODEW *modes;
 };
@@ -732,9 +733,10 @@ static BOOL read_source_from_registry( unsigned int index, struct source *source
     }
     value = (void *)buffer;
 
-    /* Cache current and physical display modes */
+    /* Cache current, emulated, and physical display modes */
     if (read_source_mode( hkey, ENUM_CURRENT_SETTINGS, &source->current ))
         source->current.dmSize = sizeof(source->current);
+    source->emulated = source->current;
     source->physical = source->current;
     if (read_source_mode( hkey, WINE_ENUM_PHYSICAL_SETTINGS, &source->physical ))
         source->physical.dmSize = sizeof(source->physical);
@@ -2238,6 +2240,7 @@ static void add_modes( const DEVMODEW *current, UINT host_modes_count, const DEV
     set_reg_value( source->key, mode_countW, REG_DWORD, &modes_count, sizeof(modes_count) );
     source->mode_count = modes_count;
     source->current = *current;
+    source->emulated = current == &pinned ? virtual : *current;
     source->physical = physical;
 
     free( virtual_modes );
@@ -4329,6 +4332,22 @@ static BOOL get_primary_source_mode( DEVMODEW *mode )
     return ret;
 }
 
+W32KAPI BOOL get_emulated_display_mode( DEVMODEW *mode )
+{
+    struct source *primary;
+    BOOL ret = FALSE;
+
+    if (!mode || !lock_display_devices( FALSE )) return FALSE;
+    if (emulate_modeset && (primary = find_primary_source()) &&
+        primary->emulated.dmPelsWidth && primary->emulated.dmPelsHeight)
+    {
+        *mode = primary->emulated;
+        ret = TRUE;
+    }
+    unlock_display_devices();
+    return ret;
+}
+
 static void display_mode_changed( BOOL broadcast )
 {
     DEVMODEW current_mode = {.dmSize = sizeof(DEVMODEW)};
@@ -4407,6 +4426,7 @@ static LONG apply_display_settings( struct source *target, const DEVMODEW *devmo
         mode = displays;
         LIST_FOR_EACH_ENTRY( source, &sources, struct source, entry )
         {
+            if (emulate_modeset) source->emulated = *mode;
             if (!source_set_current_settings( source, mode ))
                 WARN( "Failed to write source %u current mode.\n", source->id );
             mode = NEXT_DEVMODEW(mode);

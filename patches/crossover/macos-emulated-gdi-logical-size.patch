@@ -1,0 +1,328 @@
+Project modification notice: GE-Proton macOS Wine PoC
+Modification date: 2026-12-15
+Scope: Preserve the application's requested emulated display mode and use it as the logical size of fullscreen GDI surfaces, so padded front buffers are cropped before aspect-fit scaling instead of being presented at their native host dimensions.
+Original authors and LGPL-2.1-or-later licenses remain applicable; see UPSTREAMS.md and configs/source-license-inventory.json.
+
+diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+index 305aa99..bb55864 100644
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -126,6 +126,7 @@ struct source
+     UINT monitor_count;
+     UINT mode_count;
+     DEVMODEW current;
++    DEVMODEW emulated;
+     DEVMODEW physical;
+     DEVMODEW *modes;
+ };
+@@ -732,9 +733,10 @@ static BOOL read_source_from_registry( unsigned int index, struct source *source
+     }
+     value = (void *)buffer;
+ 
+-    /* Cache current and physical display modes */
++    /* Cache current, emulated, and physical display modes */
+     if (read_source_mode( hkey, ENUM_CURRENT_SETTINGS, &source->current ))
+         source->current.dmSize = sizeof(source->current);
++    source->emulated = source->current;
+     source->physical = source->current;
+     if (read_source_mode( hkey, WINE_ENUM_PHYSICAL_SETTINGS, &source->physical ))
+         source->physical.dmSize = sizeof(source->physical);
+@@ -2238,6 +2240,7 @@ static void add_modes( const DEVMODEW *current, UINT host_modes_count, const DEV
+     set_reg_value( source->key, mode_countW, REG_DWORD, &modes_count, sizeof(modes_count) );
+     source->mode_count = modes_count;
+     source->current = *current;
++    source->emulated = current == &pinned ? virtual : *current;
+     source->physical = physical;
+ 
+     free( virtual_modes );
+@@ -4329,6 +4332,22 @@ static BOOL get_primary_source_mode( DEVMODEW *mode )
+     return ret;
+ }
+ 
++W32KAPI BOOL get_emulated_display_mode( DEVMODEW *mode )
++{
++    struct source *primary;
++    BOOL ret = FALSE;
++
++    if (!mode || !lock_display_devices( FALSE )) return FALSE;
++    if (emulate_modeset && (primary = find_primary_source()) &&
++        primary->emulated.dmPelsWidth && primary->emulated.dmPelsHeight)
++    {
++        *mode = primary->emulated;
++        ret = TRUE;
++    }
++    unlock_display_devices();
++    return ret;
++}
++
+ static void display_mode_changed( BOOL broadcast )
+ {
+     DEVMODEW current_mode = {.dmSize = sizeof(DEVMODEW)};
+@@ -4407,6 +4426,7 @@ static LONG apply_display_settings( struct source *target, const DEVMODEW *devmo
+         mode = displays;
+         LIST_FOR_EACH_ENTRY( source, &sources, struct source, entry )
+         {
++            if (emulate_modeset) source->emulated = *mode;
+             if (!source_set_current_settings( source, mode ))
+                 WARN( "Failed to write source %u current mode.\n", source->id );
+             mode = NEXT_DEVMODEW(mode);
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 7cc732b..a0bbf87 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -550,6 +550,7 @@ extern void macdrv_order_cocoa_window(macdrv_window w, macdrv_window prev,
+ extern void macdrv_window_use_per_pixel_alpha(macdrv_window w, bool use_per_pixel_alpha);
+ extern void macdrv_set_window_mask(macdrv_window w, CGRect rect);
+ extern void macdrv_set_window_logical_size(macdrv_window w, CGSize size);
++extern void macdrv_set_window_gdi_logical_size(macdrv_window w, CGSize size);
+ extern void macdrv_give_cocoa_window_focus(macdrv_window w, bool activate);
+ extern void macdrv_set_window_min_max_sizes(macdrv_window w, CGSize min_size, CGSize max_size);
+ extern macdrv_view macdrv_create_view(CGRect rect);
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index 3185094..4b9c153 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -429,6 +429,7 @@ @interface WineWindow ()
+ @property (retain, nonatomic) CAShapeLayer* contentViewMaskLayer;
+ @property (nonatomic) CGRect fullscreenContentRect;
+ @property (nonatomic) CGSize logicalSurfaceSize;
++@property (nonatomic) BOOL preserveGDISurfaceSize;
+ 
+     - (void) setShape:(CGPathRef)newShape;
+ 
+@@ -551,8 +552,12 @@ - (void) updateLayer
+         if (window.closing)
+             return;
+ 
++        BOOL allowGDICrop = !_everHadGLContext || (window.preserveGDISurfaceSize && ![self hasActiveGLContext]);
++        BOOL allowGDIPresentation = (!_everHadGLContext && ![self hasGLDescendant]) ||
++            (window.preserveGDISurfaceSize && ![self hasActiveGLDescendant]);
++
+         imageRect = layer.bounds;
+-        if (!CGRectIsEmpty(window.fullscreenContentRect) && !_everHadGLContext)
++        if (!CGRectIsEmpty(window.fullscreenContentRect) && allowGDICrop)
+         {
+             /* GDI surfaces start at the logical window origin. The fullscreen
+              * mask describes the centered physical content area. Crop away
+@@ -567,9 +572,10 @@ - (void) updateLayer
+         imageRect.size.width *= layer.contentsScale;
+         imageRect.size.height *= layer.contentsScale;
+ 
+-        if (!_everHadGLContext && colorImage &&
++        if (allowGDICrop && colorImage &&
+             window.logicalSurfaceSize.width > 0 && window.logicalSurfaceSize.height > 0 &&
+-            (CGImageGetWidth(colorImage) < (size_t)ceil(imageRect.size.width) ||
++            (window.preserveGDISurfaceSize ||
++             CGImageGetWidth(colorImage) < (size_t)ceil(imageRect.size.width) ||
+              CGImageGetHeight(colorImage) < (size_t)ceil(imageRect.size.height)))
+         {
+             CGFloat lw = MIN(window.logicalSurfaceSize.width, (CGFloat)CGImageGetWidth(colorImage));
+@@ -588,7 +594,7 @@ - (void) updateLayer
+             layer.contents = (id)image;
+             /* The original surface keeps its Wine pixel coordinates. Only the
+              * presentation sublayer receives a physical-resolution image. */
+-            if (!_everHadGLContext && ![self hasGLDescendant] && ![self wine_sharesMetalPresentation] &&
++            if (allowGDIPresentation && ![self wine_sharesMetalPresentation] &&
+                 !shapeImage && !window.usePerPixelAlpha)
+             {
+                 CGFloat sourceScale = layer.contentsScale;
+@@ -771,6 +777,25 @@ - (void) updateGLContexts
+         [self updateGLContexts:NO];
+     }
+ 
++    - (BOOL) hasActiveGLContext
++    {
++        return glContexts.count > 0 || pendingGlContexts.count > 0;
++    }
++
++    - (BOOL) hasActiveGLDescendant
++    {
++        if ([self isHidden])
++            return NO;
++        if ([self hasActiveGLContext])
++            return YES;
++        for (WineContentView* view in [self subviews])
++        {
++            if ([view isKindOfClass:[WineContentView class]] && [view hasActiveGLDescendant])
++                return YES;
++        }
++        return NO;
++    }
++
+     - (BOOL) _hasGLDescendant
+     {
+         if ([self isHidden])
+@@ -4107,7 +4132,25 @@ void macdrv_set_window_logical_size(macdrv_window w, CGSize size)
+     WineWindow* window = (WineWindow*)w;
+ 
+     OnMainThread(^{
++        window.preserveGDISurfaceSize = NO;
++        if (!CGSizeEqualToSize(window.logicalSurfaceSize, size))
++            window.logicalSurfaceSize = size;
++    });
++}
++}
++
++void macdrv_set_window_gdi_logical_size(macdrv_window w, CGSize size)
++{
++@autoreleasepool
++{
++    WineWindow* window = (WineWindow*)w;
++
++    OnMainThreadAsync(^{
+         window.logicalSurfaceSize = size;
++        /* A GDI surface can coexist with a window which once had an OpenGL
++         * context. Its explicit logical size still describes the valid pixels
++         * and must not be discarded by the GL fallback in updateLayer. */
++        window.preserveGDISurfaceSize = YES;
+     });
+ }
+ }
+diff --git a/dlls/winemac.drv/surface.c b/dlls/winemac.drv/surface.c
+index a849918..4e79187 100644
+--- a/dlls/winemac.drv/surface.c
++++ b/dlls/winemac.drv/surface.c
+@@ -48,6 +48,8 @@ struct macdrv_window_surface
+     struct window_surface   header;
+     macdrv_window           window;
+     CGDataProviderRef       provider;
++    CGSize                  last_gdi_logical_size;
++    BOOL                    has_gdi_logical_size;
+ };
+ 
+ static struct macdrv_window_surface *get_mac_surface(struct window_surface *surface);
+@@ -83,9 +85,58 @@ static BOOL macdrv_surface_flush(struct window_surface *window_surface, const RE
+ {
+     struct macdrv_window_surface *surface = get_mac_surface(window_surface);
+     CGImageAlphaInfo alpha_info = (window_surface->alpha_mask ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaNoneSkipFirst);
++    struct macdrv_win_data *data;
++    BOOL fullscreen = FALSE;
+     CGColorSpaceRef colorspace;
+     CGImageRef image;
+ 
++    /* Emulated mode setting keeps the native window and surface at the host
++     * resolution while a legacy GDI application continues to render at its
++     * requested mode. Preserve that logical size for the Cocoa presenter so
++     * it crops the unused surface padding before aspect-fit scaling. */
++    if ((data = get_win_data(window_surface->hwnd)))
++    {
++        fullscreen = data->fullscreen;
++        release_win_data(data);
++    }
++
++    if (fullscreen)
++    {
++        DEVMODEW mode;
++        if (get_emulated_display_mode(&mode) && mode.dmPelsWidth && mode.dmPelsHeight)
++        {
++            CGSize logical_size = CGSizeMake(mode.dmPelsWidth, mode.dmPelsHeight);
++            UINT dpi = NtUserGetDpiForWindow(window_surface->hwnd);
++            UINT monitor_dpi = NtUserGetWinMonitorDpi(window_surface->hwnd, MDT_DEFAULT);
++            if (dpi && monitor_dpi && monitor_dpi > dpi)
++            {
++                RECT win_rect;
++                if (NtUserGetWindowRect(window_surface->hwnd, &win_rect, dpi))
++                {
++                    int win_w = win_rect.right - win_rect.left;
++                    int win_h = win_rect.bottom - win_rect.top;
++                    if (win_w > 0 && win_h > 0 &&
++                        (color_info->bmiHeader.biWidth > ((win_w + 127) & ~127) ||
++                         abs(color_info->bmiHeader.biHeight) > ((win_h + 127) & ~127)))
++                    {
++                        logical_size = CGSizeMake((mode.dmPelsWidth * monitor_dpi + dpi / 2) / dpi,
++                                                  (mode.dmPelsHeight * monitor_dpi + dpi / 2) / dpi);
++                    }
++                }
++            }
++            if (!surface->has_gdi_logical_size || !CGSizeEqualToSize(surface->last_gdi_logical_size, logical_size))
++            {
++                macdrv_set_window_gdi_logical_size(surface->window, logical_size);
++                surface->last_gdi_logical_size = logical_size;
++                surface->has_gdi_logical_size = TRUE;
++            }
++        }
++    }
++    else
++    {
++        surface->has_gdi_logical_size = FALSE;
++    }
++
+     colorspace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+     image = CGImageCreate(color_info->bmiHeader.biWidth, abs(color_info->bmiHeader.biHeight), 8, 32,
+                           color_info->bmiHeader.biSizeImage / abs(color_info->bmiHeader.biHeight), colorspace,
+diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+index 149a287..f143ac6 100644
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1742,6 +1742,7 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
+         RECT mask_rect;
+         CGRect rect = CGRectZero;
+         CGSize logical_size = CGSizeZero;
++        BOOL use_gdi_logical = FALSE;
+         mask_rect.left   = max(data->rects.window.left,   data->rects.visible.left);
+         mask_rect.top    = max(data->rects.window.top,    data->rects.visible.top);
+         mask_rect.right  = min(data->rects.window.right,  data->rects.visible.right);
+@@ -1754,23 +1755,35 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
+         }
+         if (fullscreen)
+         {
+-            RECT logical_rect;
+-            if (NtUserGetWindowRect(hwnd, &logical_rect, NtUserGetDpiForWindow(hwnd)))
++            DEVMODEW mode;
++            if (get_emulated_display_mode(&mode) && mode.dmPelsWidth && mode.dmPelsHeight)
+             {
+-                MONITORINFO mon_info = {.cbSize = sizeof(mon_info)};
+-                if (NtUserGetMonitorInfo(NtUserMonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mon_info))
++                logical_size = CGSizeMake(mode.dmPelsWidth, mode.dmPelsHeight);
++                use_gdi_logical = TRUE;
++            }
++            else
++            {
++                RECT logical_rect;
++                if (NtUserGetWindowRect(hwnd, &logical_rect, NtUserGetDpiForWindow(hwnd)))
+                 {
+-                    logical_rect.left   = max(logical_rect.left,   mon_info.rcMonitor.left);
+-                    logical_rect.top    = max(logical_rect.top,    mon_info.rcMonitor.top);
+-                    logical_rect.right  = min(logical_rect.right,  mon_info.rcMonitor.right);
+-                    logical_rect.bottom = min(logical_rect.bottom, mon_info.rcMonitor.bottom);
++                    MONITORINFO mon_info = {.cbSize = sizeof(mon_info)};
++                    if (NtUserGetMonitorInfo(NtUserMonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mon_info))
++                    {
++                        logical_rect.left   = max(logical_rect.left,   mon_info.rcMonitor.left);
++                        logical_rect.top    = max(logical_rect.top,    mon_info.rcMonitor.top);
++                        logical_rect.right  = min(logical_rect.right,  mon_info.rcMonitor.right);
++                        logical_rect.bottom = min(logical_rect.bottom, mon_info.rcMonitor.bottom);
++                    }
++                    if (logical_rect.right > logical_rect.left && logical_rect.bottom > logical_rect.top)
++                        logical_size = CGSizeMake(logical_rect.right - logical_rect.left,
++                                                  logical_rect.bottom - logical_rect.top);
+                 }
+-                if (logical_rect.right > logical_rect.left && logical_rect.bottom > logical_rect.top)
+-                    logical_size = CGSizeMake(logical_rect.right - logical_rect.left,
+-                                              logical_rect.bottom - logical_rect.top);
+             }
+         }
+-        macdrv_set_window_logical_size(data->cocoa_window, logical_size);
++        if (use_gdi_logical)
++            macdrv_set_window_gdi_logical_size(data->cocoa_window, logical_size);
++        else
++            macdrv_set_window_logical_size(data->cocoa_window, logical_size);
+         macdrv_set_window_mask(data->cocoa_window, rect);
+     }
+ 
+diff --git a/include/wine/gdi_driver.h b/include/wine/gdi_driver.h
+index 727f998..dc8cae5 100644
+--- a/include/wine/gdi_driver.h
++++ b/include/wine/gdi_driver.h
+@@ -327,6 +327,11 @@ W32KAPI void window_surface_set_clip( struct window_surface *surface, HRGN clip_
+ W32KAPI void window_surface_set_shape( struct window_surface *surface, HRGN shape_region );
+ W32KAPI void window_surface_set_layered( struct window_surface *surface, COLORREF color_key, UINT alpha_bits, UINT alpha_mask );
+ 
++/* Last display mode requested through emulated mode setting. Unlike the
++ * current settings, this retains the application's logical resolution when
++ * the host mode is pinned for sharp fullscreen presentation. */
++W32KAPI BOOL get_emulated_display_mode( DEVMODEW *mode );
++
+ /* display manager interface, used to initialize display device registry data */
+ 
+ struct pci_id

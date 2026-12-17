@@ -327,6 +327,11 @@ W32KAPI void window_surface_set_clip( struct window_surface *surface, HRGN clip_
 W32KAPI void window_surface_set_shape( struct window_surface *surface, HRGN shape_region );
 W32KAPI void window_surface_set_layered( struct window_surface *surface, COLORREF color_key, UINT alpha_bits, UINT alpha_mask );
 
+/* Last display mode requested through emulated mode setting. Unlike the
+ * current settings, this retains the application's logical resolution when
+ * the host mode is pinned for sharp fullscreen presentation. */
+W32KAPI BOOL get_emulated_display_mode( DEVMODEW *mode );
+
 /* display manager interface, used to initialize display device registry data */
 
 struct pci_id
