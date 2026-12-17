@@ -65,7 +65,7 @@ add_subdirectory("${NCNN_SOURCE_DIR}" ncnn EXCLUDE_FROM_ALL)
 
 set(RESOURCES "${CMAKE_CURRENT_BINARY_DIR}/gdi-upscalers")
 set(GENERATOR "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/generate-anime4k-metal.py")
-set(GLSL "${CMAKE_CURRENT_SOURCE_DIR}/vendor/anime4k/Anime4K_Upscale_CNN_x2_S.glsl")
+set(GLSL "${CMAKE_CURRENT_SOURCE_DIR}/vendor/anime4k/Anime4K_Upscale_Denoise_L.hlsl")
 add_custom_command(OUTPUT "${RESOURCES}/anime4k.metallib"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${RESOURCES}"
     COMMAND ${Python3_EXECUTABLE} "${GENERATOR}" --output "${RESOURCES}/anime4k.metal"

@@ -447,6 +447,44 @@ static void test_excluded_regions(void)
     [upscaler release];
 }
 
+static void test_anime4k_temporal(void)
+{
+    assert([WineGDIUpscaler temporalEnabled]);
+    setenv("WGDI_MOCK_SELECTION", "1", 1);
+    WineGDIUpscaler *upscaler = [[WineGDIUpscaler alloc] init];
+    CALayer *parent = [CALayer layer];
+    CGImageRef image = make_image(24, 24, NO);
+    BOOL presented = [upscaler presentImage:image inLayer:parent
+        frame:CGRectMake(0, 0, 72, 72) width:72 height:72 needsDisplay:nil];
+    assert(presented);
+    assert(mock_count("wgdi_mock_temporal_present_count") == 1);
+    for (unsigned i = 0; i < 500 && !mock_count("wgdi_mock_temporal_complete_count"); ++i)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+    assert(mock_count("wgdi_mock_temporal_complete_count") == 1);
+    assert(mock_count("wgdi_mock_process_count") == 1);
+    assert(mock_count("wgdi_mock_last_algorithm") == WGDI_ANIME4K);
+    CGImageRelease(image);
+    [upscaler release];
+    unsetenv("WGDI_MOCK_SELECTION");
+}
+
+static void test_anime4k_over_2x(void)
+{
+    WineGDIUpscaler *upscaler = [[WineGDIUpscaler alloc] init];
+    __block NSUInteger callbacks = 0;
+    void (^redraw)(void) = ^{ ++callbacks; };
+    CGImageRef image = make_image(24, 24, NO);
+    assert(![upscaler copyScaledImage:image width:72 height:72 needsDisplay:redraw]);
+    assert(upscaler.neuralInferenceCount == 1);
+    wait_callbacks(&callbacks, 1);
+    CGImageRef scaled = [upscaler copyScaledImage:image width:72 height:72 needsDisplay:redraw];
+    assert(scaled && CGImageGetWidth(scaled) == 48 && CGImageGetHeight(scaled) == 48);
+    assert(mock_count("wgdi_mock_last_algorithm") == WGDI_ANIME4K);
+    CGImageRelease(scaled);
+    CGImageRelease(image);
+    [upscaler release];
+}
+
 int main(int argc, const char **argv)
 {
     @autoreleasepool
@@ -462,6 +500,8 @@ int main(int argc, const char **argv)
         else if (!strcmp(argv[1], "regions")) test_regions(YES);
         else if (!strcmp(argv[1], "regions-fallback")) test_regions(NO);
         else if (!strcmp(argv[1], "adaptive-temporal")) test_adaptive_temporal();
+        else if (!strcmp(argv[1], "anime4k-temporal")) test_anime4k_temporal();
+        else if (!strcmp(argv[1], "anime4k-over-2x")) test_anime4k_over_2x();
         else if (!strcmp(argv[1], "failure")) test_missing_backend(NO);
         else if (!strcmp(argv[1], "adaptive-failure")) test_missing_backend(YES);
         else assert(0);

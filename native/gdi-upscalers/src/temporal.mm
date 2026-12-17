@@ -36,12 +36,13 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
     id spatialScaler;
     id<MTLTexture> spatialIn, spatialOut;
     NSUInteger spatialInW, spatialInH, spatialOutW, spatialOutH;
-    /* Anime4K fast path (WINE_GDI_ADAPTIVE_FAST=anime4k): fixed 2x CNN output
-     * replaces the MetalFX Spatial result bound at fragment texture 4. */
-    BOOL anime4kFast, a4kFailed;
+    /* Anime4K GPU path: used per-frame in direct mode (WINE_GDI_UPSCALER=anime4k)
+     * or as the adaptive fast path (WINE_GDI_ADAPTIVE_FAST=anime4k), replacing
+     * the MetalFX Spatial result bound at fragment texture 4. */
+    BOOL anime4kDirect, anime4kFast, a4kFailed;
     CGSize a4kAttemptIn, a4kAttemptOut;
-    id<MTLComputePipelineState> a4kPS[5];
-    id<MTLTexture> a4kIn, a4kFeatures[2], a4kOut;
+    id<MTLComputePipelineState> a4kPS[4];
+    id<MTLTexture> a4kIn, a4kFeatures[4], a4kOut;
     NSUInteger a4kInW, a4kInH, a4kOutW, a4kOutH;
     struct { id<MTLBuffer> buffer; id<MTLTexture> texture; CGContextRef bitmap;
         unsigned busy; } sourceSlots[3];
@@ -134,6 +135,7 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
     }
     const char *upscalerMode=getenv("WINE_GDI_UPSCALER");
     adaptive=upscalerMode && !strcmp(upscalerMode,"adaptive");
+    BOOL wantAnime4kDirect=upscalerMode && !strcmp(upscalerMode,"anime4k");
     device = MTLCreateSystemDefaultDevice();
     queue = [device newCommandQueue];
     queue.label=@"wine.gdi.temporal";
@@ -180,24 +182,32 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
     displayLayer.actions = @{@"contents":NSNull.null, @"bounds":NSNull.null,
         @"position":NSNull.null, @"hidden":NSNull.null};
     const char *adaptiveFast=getenv("WINE_GDI_ADAPTIVE_FAST");
-    if (adaptive && adaptiveFast && !strcmp(adaptiveFast,"anime4k")) {
+    BOOL wantAnime4kFast=adaptive && adaptiveFast && !strcmp(adaptiveFast,"anime4k");
+    if (wantAnime4kDirect || wantAnime4kFast) {
         NSString *a4kPath=[resources stringByAppendingPathComponent:@"anime4k.metallib"];
         id<MTLLibrary> a4kLibrary=a4kPath ?
             [device newLibraryWithURL:[NSURL fileURLWithPath:a4kPath] error:&error] : nil;
-        static const char *names[5]={"convolution0","convolution1","convolution2",
-            "convolution3","depth_to_space"};
+        static const char *names[4]={"pass0","pass1","pass2","pass3"};
         BOOL loaded=a4kLibrary!=nil;
-        for (unsigned i=0;i<5 && loaded;++i) {
+        for (unsigned i=0;i<4 && loaded;++i) {
             a4kPS[i]=[self pipeline:[NSString stringWithUTF8String:names[i]] library:a4kLibrary];
             loaded=a4kPS[i]!=nil;
         }
         [a4kLibrary release];
         if (loaded) {
             anime4kFast=YES;
-            NSLog(@"Wine temporal: adaptive fast path Anime4K");
+            if (wantAnime4kDirect) {
+                anime4kDirect=YES;
+                NSLog(@"Wine temporal: direct GPU Anime4K enabled (per-frame, no quiet interval)");
+            } else {
+                NSLog(@"Wine temporal: adaptive fast path Anime4K");
+            }
         } else {
-            for (unsigned i=0;i<5;++i) { [a4kPS[i] release]; a4kPS[i]=nil; }
-            NSLog(@"Wine temporal: Anime4K fast path unavailable, using MetalFX Spatial");
+            for (unsigned i=0;i<4;++i) { [a4kPS[i] release]; a4kPS[i]=nil; }
+            if (wantAnime4kDirect)
+                NSLog(@"Wine temporal: direct GPU Anime4K unavailable, falling back to temporal residual path");
+            else
+                NSLog(@"Wine temporal: Anime4K fast path unavailable, using MetalFX Spatial");
         }
     }
     return self;
@@ -261,13 +271,13 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
     [validPS release]; [indexPS release]; [hashPS release]; [probePS release];
     [applyResidualPS release]; [applyInputPS release]; [fixupPS release];
     [invalidatePS release];
-    for (unsigned i=0;i<5;++i) { [a4kPS[i] release]; a4kPS[i]=nil; }
+    for (unsigned i=0;i<4;++i) { [a4kPS[i] release]; a4kPS[i]=nil; }
     [queue release]; [device release]; [super dealloc];
 }
 - (void)clearAnime4k
 {
     [a4kIn release]; a4kIn=nil;
-    for (unsigned i=0;i<2;++i) { [a4kFeatures[i] release]; a4kFeatures[i]=nil; }
+    for (unsigned i=0;i<4;++i) { [a4kFeatures[i] release]; a4kFeatures[i]=nil; }
     [a4kOut release]; a4kOut=nil;
     a4kInW=a4kInH=a4kOutW=a4kOutH=0;
 }
@@ -428,7 +438,7 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
 - (BOOL)anime4kBind:(id<MTLTexture>)source drawable:(id<CAMetalDrawable>)drawable
 {
     (void)source;
-    if (!adaptive || !anime4kFast || !drawable) return NO;
+    if ((!anime4kDirect && !adaptive) || !anime4kFast || !drawable) return NO;
     const CGSize inSize = CGSizeMake(inputWidth, inputHeight);
     const CGSize outSize = CGSizeMake(drawable.texture.width, drawable.texture.height);
     if (outSize.width <= inSize.width || outSize.height <= inSize.height ||
@@ -446,22 +456,25 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
     inDesc.usage = MTLTextureUsageShaderRead; inDesc.storageMode = MTLStorageModePrivate;
     a4kIn = [device newTextureWithDescriptor:inDesc];
     MTLTextureDescriptor *featureDesc = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
         width:inputWidth height:inputHeight mipmapped:NO];
     featureDesc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
     featureDesc.storageMode = MTLStorageModePrivate;
-    for (unsigned i = 0; i < 2; ++i) a4kFeatures[i] = [device newTextureWithDescriptor:featureDesc];
+    for (unsigned i = 0; i < 4; ++i) a4kFeatures[i] = [device newTextureWithDescriptor:featureDesc];
     MTLTextureDescriptor *outDesc = [MTLTextureDescriptor
         texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
         width:inputWidth * 2 height:inputHeight * 2 mipmapped:NO];
     outDesc.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead;
     outDesc.storageMode = MTLStorageModePrivate;
     a4kOut = [device newTextureWithDescriptor:outDesc];
-    if (!a4kIn || !a4kFeatures[0] || !a4kFeatures[1] || !a4kOut) { [self clearAnime4k]; return NO; }
+    if (!a4kIn || !a4kFeatures[0] || !a4kFeatures[1] || !a4kFeatures[2] || !a4kFeatures[3] || !a4kOut) {
+        [self clearAnime4k]; return NO;
+    }
     a4kInW = inputWidth; a4kInH = inputHeight;
     a4kOutW = inputWidth * 2; a4kOutH = inputHeight * 2;
     a4kFailed = NO;
-    if (trace) NSLog(@"Wine temporal: Anime4K fast %lux%lu -> %lux%lu",
+    if (trace) NSLog(@"Wine temporal: Anime4K %s %lux%lu -> %lux%lu",
+        anime4kDirect ? "direct" : "fast",
         (unsigned long)a4kInW, (unsigned long)a4kInH,
         (unsigned long)a4kOutW, (unsigned long)a4kOutH);
     return YES;
@@ -473,24 +486,39 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
         sourceSize:MTLSizeMake(inputWidth, inputHeight, 1) toTexture:a4kIn
         destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
     [blit endEncoding];
-    id<MTLTexture> current = a4kIn;
-    for (unsigned i = 0; i < 5; ++i)
-    {
-        id<MTLTexture> destination = i < 4 ? a4kFeatures[i % 2] : a4kOut;
-        id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
-        [encoder setComputePipelineState:a4kPS[i]];
-        [encoder setTexture:current atIndex:0];
-        if (i < 4) [encoder setTexture:destination atIndex:1];
-        else
-        {
-            [encoder setTexture:a4kIn atIndex:1];
-            [encoder setTexture:destination atIndex:2];
-        }
-        [encoder dispatchThreads:MTLSizeMake(destination.width, destination.height, 1)
-            threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
-        [encoder endEncoding];
-        current = destination;
-    }
+    const MTLSize grid = MTLSizeMake(inputWidth, inputHeight, 1);
+    const MTLSize group = MTLSizeMake(8, 8, 1);
+    id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+    [encoder setComputePipelineState:a4kPS[0]];
+    [encoder setTexture:a4kIn atIndex:0];
+    [encoder setTexture:a4kFeatures[0] atIndex:1];
+    [encoder setTexture:a4kFeatures[1] atIndex:2];
+    [encoder dispatchThreads:grid threadsPerThreadgroup:group];
+    [encoder endEncoding];
+    encoder = [command computeCommandEncoder];
+    [encoder setComputePipelineState:a4kPS[1]];
+    [encoder setTexture:a4kFeatures[0] atIndex:0];
+    [encoder setTexture:a4kFeatures[1] atIndex:1];
+    [encoder setTexture:a4kFeatures[2] atIndex:2];
+    [encoder setTexture:a4kFeatures[3] atIndex:3];
+    [encoder dispatchThreads:grid threadsPerThreadgroup:group];
+    [encoder endEncoding];
+    encoder = [command computeCommandEncoder];
+    [encoder setComputePipelineState:a4kPS[2]];
+    [encoder setTexture:a4kFeatures[2] atIndex:0];
+    [encoder setTexture:a4kFeatures[3] atIndex:1];
+    [encoder setTexture:a4kFeatures[0] atIndex:2];
+    [encoder setTexture:a4kFeatures[1] atIndex:3];
+    [encoder dispatchThreads:grid threadsPerThreadgroup:group];
+    [encoder endEncoding];
+    encoder = [command computeCommandEncoder];
+    [encoder setComputePipelineState:a4kPS[3]];
+    [encoder setTexture:a4kFeatures[0] atIndex:0];
+    [encoder setTexture:a4kFeatures[1] atIndex:1];
+    [encoder setTexture:a4kIn atIndex:2];
+    [encoder setTexture:a4kOut atIndex:3];
+    [encoder dispatchThreads:grid threadsPerThreadgroup:group];
+    [encoder endEncoding];
 }
 - (id<MTLTexture>)ensureSpatial:(id<MTLTexture>)source drawable:(id<CAMetalDrawable>)drawable
     command:(id<MTLCommandBuffer>)command
@@ -544,59 +572,86 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
     if (!wgdi_temporal_configure(&schedule, (unsigned)width, (unsigned)height, [self now])) return NO;
     inputWidth = width; inputHeight = height; inputStride = (width*4+255)&~(NSUInteger)255;
     struct wgdi_temporal_parameters p = [self parameters];
-    referenceTexture = [self texture:MTLPixelFormatRGBA8Unorm width:width height:height];
-    residualTexture = [self texture:MTLPixelFormatRGBA16Float width:width*2 height:height*2];
-    changesTexture = [self texture:MTLPixelFormatR8Uint width:p.block_columns height:p.block_rows];
-    weightsTexture = [self texture:MTLPixelFormatR8Unorm width:width height:height];
-    referenceTimes = [device newBufferWithLength:(NSUInteger)p.block_columns*p.block_rows*sizeof(float)
-        options:MTLResourceStorageModeShared];
-    /* Tightly packed BGRA mirror of referenceTexture maintained by every kernel
-     * that commits input; job snapshots compose it with fresh tile uploads. */
-    referenceMirror = [device newBufferWithLength:width*height*4 options:MTLResourceStorageModeShared];
-    NSUInteger blocks = (NSUInteger)p.block_columns*p.block_rows;
-    provisionalFlags = [device newBufferWithLength:blocks*sizeof(uint32_t)
-        options:MTLResourceStorageModeShared];
-    if (provisionalFlags) memset(provisionalFlags.contents, 0, provisionalFlags.length);
-    /* Slot memory: W*H*4 input + 2W*2H*8 residual + open-addressing table +
-     * valid bytes. K is bounded by the budget and by the 16-slot arrays. */
-    if (libraryPipelines && libraryBudgetMB) {
-        NSUInteger windows = (width/2)*(height/2), entries = 1;
-        while (entries < windows*2) entries <<= 1;
-        NSUInteger slotBytes = width*height*4 + (width*2)*(height*2)*8 + entries*8 + blocks;
-        librarySlots = MIN((NSUInteger)16, libraryBudgetMB*1024*1024/MAX(slotBytes,(NSUInteger)1));
-        if (librarySlots) {
-            libraryEntries = entries;
-            libraryTable = [device newBufferWithLength:librarySlots*entries*8
-                options:MTLResourceStorageModeShared];
-            libraryValid = [device newBufferWithLength:librarySlots*blocks
-                options:MTLResourceStorageModeShared];
-            blockChurn = [[NSMutableData alloc] initWithLength:blocks];
-            matchRecords = [device newBufferWithLength:blocks*16 options:MTLResourceStorageModeShared];
-            libraryStats = [device newBufferWithLength:4*sizeof(uint32_t)
-                options:MTLResourceStorageModeShared];
-            libraryHits = [device newBufferWithLength:16*sizeof(uint32_t)
-                options:MTLResourceStorageModeShared];
-            MTLTextureDescriptor *dummy = [MTLTextureDescriptor
-                texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                width:1 height:1 mipmapped:NO];
-            dummy.storageMode = MTLStorageModePrivate;
-            dummy.usage = MTLTextureUsageShaderRead;
-            dummySlotTexture = [device newTextureWithDescriptor:dummy];
-            if (libraryTable) memset(libraryTable.contents, 0, libraryTable.length);
-            if (libraryValid) memset(libraryValid.contents, 0, libraryValid.length);
-            if (!libraryTable || !libraryValid || !matchRecords || !libraryStats ||
-                !libraryHits || !dummySlotTexture) {
-                [libraryTable release]; libraryTable = nil;
-                [libraryValid release]; libraryValid = nil;
-                [matchRecords release]; matchRecords = nil;
-                [libraryStats release]; libraryStats = nil;
-                [libraryHits release]; libraryHits = nil;
-                [dummySlotTexture release]; dummySlotTexture = nil;
-                librarySlots = libraryEntries = 0;
-            } else if (!libraryLogged) {
-                libraryLogged = YES;
-                NSLog(@"Wine temporal: block library %lu slots (%lu MB)",
-                    (unsigned long)librarySlots, (unsigned long)libraryBudgetMB);
+    if (anime4kDirect) {
+        /* Direct GPU Anime4K renders per-frame without temporal residuals or
+         * the block library; 1x1 zero textures keep temporal_fragment keep=0. */
+        MTLTextureDescriptor *zeroRes = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+            width:1 height:1 mipmapped:NO];
+        zeroRes.storageMode = MTLStorageModeShared;
+        zeroRes.usage = MTLTextureUsageShaderRead;
+        residualTexture = [device newTextureWithDescriptor:zeroRes];
+        if (residualTexture) {
+            const uint16_t zeros[4] = {0, 0, 0, 0};
+            [residualTexture replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0
+                withBytes:zeros bytesPerRow:8];
+        }
+        MTLTextureDescriptor *zeroWt = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+            width:1 height:1 mipmapped:NO];
+        zeroWt.storageMode = MTLStorageModeShared;
+        zeroWt.usage = MTLTextureUsageShaderRead;
+        weightsTexture = [device newTextureWithDescriptor:zeroWt];
+        if (weightsTexture) {
+            const uint8_t zero = 0;
+            [weightsTexture replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0
+                withBytes:&zero bytesPerRow:1];
+        }
+    } else {
+        referenceTexture = [self texture:MTLPixelFormatRGBA8Unorm width:width height:height];
+        residualTexture = [self texture:MTLPixelFormatRGBA16Float width:width*2 height:height*2];
+        changesTexture = [self texture:MTLPixelFormatR8Uint width:p.block_columns height:p.block_rows];
+        weightsTexture = [self texture:MTLPixelFormatR8Unorm width:width height:height];
+        referenceTimes = [device newBufferWithLength:(NSUInteger)p.block_columns*p.block_rows*sizeof(float)
+            options:MTLResourceStorageModeShared];
+        /* Tightly packed BGRA mirror of referenceTexture maintained by every kernel
+         * that commits input; job snapshots compose it with fresh tile uploads. */
+        referenceMirror = [device newBufferWithLength:width*height*4 options:MTLResourceStorageModeShared];
+        NSUInteger blocks = (NSUInteger)p.block_columns*p.block_rows;
+        provisionalFlags = [device newBufferWithLength:blocks*sizeof(uint32_t)
+            options:MTLResourceStorageModeShared];
+        if (provisionalFlags) memset(provisionalFlags.contents, 0, provisionalFlags.length);
+        /* Slot memory: W*H*4 input + 2W*2H*8 residual + open-addressing table +
+         * valid bytes. K is bounded by the budget and by the 16-slot arrays. */
+        if (libraryPipelines && libraryBudgetMB) {
+            NSUInteger windows = (width/2)*(height/2), entries = 1;
+            while (entries < windows*2) entries <<= 1;
+            NSUInteger slotBytes = width*height*4 + (width*2)*(height*2)*8 + entries*8 + blocks;
+            librarySlots = MIN((NSUInteger)16, libraryBudgetMB*1024*1024/MAX(slotBytes,(NSUInteger)1));
+            if (librarySlots) {
+                libraryEntries = entries;
+                libraryTable = [device newBufferWithLength:librarySlots*entries*8
+                    options:MTLResourceStorageModeShared];
+                libraryValid = [device newBufferWithLength:librarySlots*blocks
+                    options:MTLResourceStorageModeShared];
+                blockChurn = [[NSMutableData alloc] initWithLength:blocks];
+                matchRecords = [device newBufferWithLength:blocks*16 options:MTLResourceStorageModeShared];
+                libraryStats = [device newBufferWithLength:4*sizeof(uint32_t)
+                    options:MTLResourceStorageModeShared];
+                libraryHits = [device newBufferWithLength:16*sizeof(uint32_t)
+                    options:MTLResourceStorageModeShared];
+                MTLTextureDescriptor *dummy = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                    width:1 height:1 mipmapped:NO];
+                dummy.storageMode = MTLStorageModePrivate;
+                dummy.usage = MTLTextureUsageShaderRead;
+                dummySlotTexture = [device newTextureWithDescriptor:dummy];
+                if (libraryTable) memset(libraryTable.contents, 0, libraryTable.length);
+                if (libraryValid) memset(libraryValid.contents, 0, libraryValid.length);
+                if (!libraryTable || !libraryValid || !matchRecords || !libraryStats ||
+                    !libraryHits || !dummySlotTexture) {
+                    [libraryTable release]; libraryTable = nil;
+                    [libraryValid release]; libraryValid = nil;
+                    [matchRecords release]; matchRecords = nil;
+                    [libraryStats release]; libraryStats = nil;
+                    [libraryHits release]; libraryHits = nil;
+                    [dummySlotTexture release]; dummySlotTexture = nil;
+                    librarySlots = libraryEntries = 0;
+                } else if (!libraryLogged) {
+                    libraryLogged = YES;
+                    NSLog(@"Wine temporal: block library %lu slots (%lu MB)",
+                        (unsigned long)librarySlots, (unsigned long)libraryBudgetMB);
+                }
             }
         }
     }
@@ -631,17 +686,19 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
         exclusionWeightTexture = [exclusionWeightBuffer newTextureWithDescriptor:weightDescriptor
             offset:0 bytesPerRow:exclusionWeightStride];
     }
-    if (!referenceTexture || !residualTexture || !changesTexture || !weightsTexture ||
-        !referenceTimes || !referenceMirror || !provisionalFlags ||
-        !exclusionTexture || !exclusionWeightTexture) return NO;
-    id<MTLCommandBuffer> command = [queue commandBuffer];
-    id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
-    [encoder setComputePipelineState:resetPS];
-    [encoder setTexture:referenceTexture atIndex:0]; [encoder setTexture:residualTexture atIndex:1];
-    [encoder setBuffer:referenceTimes offset:0 atIndex:0]; [encoder setBytes:&p length:sizeof(p) atIndex:1];
-    [encoder setBuffer:referenceMirror offset:0 atIndex:2];
-    [self dispatch:encoder width:width*2 height:height*2]; [encoder endEncoding];
-    [command commit];
+    if (!residualTexture || !weightsTexture || !exclusionTexture || !exclusionWeightTexture ||
+        (!anime4kDirect && (!referenceTexture || !changesTexture ||
+            !referenceTimes || !referenceMirror || !provisionalFlags))) return NO;
+    if (!anime4kDirect) {
+        id<MTLCommandBuffer> command = [queue commandBuffer];
+        id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+        [encoder setComputePipelineState:resetPS];
+        [encoder setTexture:referenceTexture atIndex:0]; [encoder setTexture:residualTexture atIndex:1];
+        [encoder setBuffer:referenceTimes offset:0 atIndex:0]; [encoder setBytes:&p length:sizeof(p) atIndex:1];
+        [encoder setBuffer:referenceMirror offset:0 atIndex:2];
+        [self dispatch:encoder width:width*2 height:height*2]; [encoder endEncoding];
+        [command commit];
+    }
     [self applyExclusions:&mask];
     return YES;
 }
@@ -1000,21 +1057,28 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
     if (!drawable) { if (consumed) consumed(); return NO; }
     struct wgdi_temporal_parameters p=[self parameters];
     NSUInteger mi=NSNotFound;
-    for (unsigned i=0;i<metaSlotCount;++i) if (!metaSlots[i].busy) { mi=i; break; }
-    if (mi==NSNotFound && metaSlotCount<2) {
-        id<MTLBuffer> m=[device newBufferWithLength:(NSUInteger)p.block_columns*p.block_rows*sizeof(uint32_t)
-            options:MTLResourceStorageModeShared];
-        id<MTLBuffer> s=[device newBufferWithLength:4*sizeof(uint32_t) options:MTLResourceStorageModeShared];
-        id<MTLBuffer> h=[device newBufferWithLength:16*sizeof(uint32_t) options:MTLResourceStorageModeShared];
-        if (!m || !s || !h) { [m release]; [s release]; [h release];
-            if (consumed) consumed(); failed=YES; return NO; }
-        mi=metaSlotCount++;
-        metaSlots[mi].metadata=m; metaSlots[mi].stats=s; metaSlots[mi].hits=h; metaSlots[mi].busy=0;
+    id<MTLBuffer> metadata=nil, metaStats=nil, metaHits=nil;
+    if (!anime4kDirect) {
+        for (unsigned i=0;i<metaSlotCount;++i) if (!metaSlots[i].busy) { mi=i; break; }
+        if (mi==NSNotFound && metaSlotCount<2) {
+            id<MTLBuffer> m=[device newBufferWithLength:(NSUInteger)p.block_columns*p.block_rows*sizeof(uint32_t)
+                options:MTLResourceStorageModeShared];
+            id<MTLBuffer> s=[device newBufferWithLength:4*sizeof(uint32_t) options:MTLResourceStorageModeShared];
+            id<MTLBuffer> h=[device newBufferWithLength:16*sizeof(uint32_t) options:MTLResourceStorageModeShared];
+            if (!m || !s || !h) { [m release]; [s release]; [h release];
+                if (consumed) consumed(); failed=YES; return NO; }
+            mi=metaSlotCount++;
+            metaSlots[mi].metadata=m; metaSlots[mi].stats=s; metaSlots[mi].hits=h; metaSlots[mi].busy=0;
+        }
+        if (mi!=NSNotFound) {
+            metadata=metaSlots[mi].metadata;
+            metaStats=metaSlots[mi].stats;
+            metaHits=metaSlots[mi].hits;
+        }
     }
-    id<MTLBuffer> metadata=mi!=NSNotFound ? metaSlots[mi].metadata : nil;
     id<MTLCommandBuffer> command=[queue commandBuffer];
-    if (!metadata || !command) { if (consumed) consumed(); failed=YES; return NO; }
-    metaSlots[mi].busy=1;
+    if ((!anime4kDirect && !metadata) || !command) { if (consumed) consumed(); failed=YES; return NO; }
+    if (!anime4kDirect) metaSlots[mi].busy=1;
     [self pinSource:texture upload:upload];
     if (external) {
         id<MTLBlitCommandEncoder> blit=[command blitCommandEncoder];
@@ -1023,25 +1087,28 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
             destinationOrigin:MTLOriginMake(0,0,0)];
         [blit endEncoding];
     }
-    if (seedReference) {
-        id<MTLComputeCommandEncoder> seed = [command computeCommandEncoder];
-        [seed setComputePipelineState:seedPS]; [seed setTexture:texture atIndex:0];
-        [seed setTexture:referenceTexture atIndex:1];
-        [seed setTexture:exclusionTexture atIndex:2];
-        [seed setBuffer:referenceMirror offset:0 atIndex:0];
-        [seed setBytes:&p length:sizeof(p) atIndex:1];
-        [self dispatch:seed width:iw height:ih]; [seed endEncoding];
+    BOOL probedLibrary=NO;
+    if (!anime4kDirect) {
+        if (seedReference) {
+            id<MTLComputeCommandEncoder> seed = [command computeCommandEncoder];
+            [seed setComputePipelineState:seedPS]; [seed setTexture:texture atIndex:0];
+            [seed setTexture:referenceTexture atIndex:1];
+            [seed setTexture:exclusionTexture atIndex:2];
+            [seed setBuffer:referenceMirror offset:0 atIndex:0];
+            [seed setBytes:&p length:sizeof(p) atIndex:1];
+            [self dispatch:seed width:iw height:ih]; [seed endEncoding];
+        }
+        [self detect:command current:texture previous:previousTexture changes:changesTexture metadata:metadata parameters:p];
+        probedLibrary=[self probeLibrary:command current:texture metadata:metadata
+            stats:metaStats hits:metaHits parameters:p];
+        id<MTLComputeCommandEncoder> compute=[command computeCommandEncoder];
+        [compute setComputePipelineState:maskPS]; [compute setTexture:changesTexture atIndex:0];
+        [compute setTexture:weightsTexture atIndex:1]; [compute setTexture:exclusionTexture atIndex:2];
+        [compute setTexture:exclusionWeightTexture atIndex:3];
+        [compute setBuffer:referenceTimes offset:0 atIndex:0];
+        [compute setBytes:&p length:sizeof(p) atIndex:1];
+        [self dispatch:compute width:iw height:ih]; [compute endEncoding];
     }
-    [self detect:command current:texture previous:previousTexture changes:changesTexture metadata:metadata parameters:p];
-    BOOL probedLibrary=[self probeLibrary:command current:texture metadata:metadata
-        stats:metaSlots[mi].stats hits:metaSlots[mi].hits parameters:p];
-    id<MTLComputeCommandEncoder> compute=[command computeCommandEncoder];
-    [compute setComputePipelineState:maskPS]; [compute setTexture:changesTexture atIndex:0];
-    [compute setTexture:weightsTexture atIndex:1]; [compute setTexture:exclusionTexture atIndex:2];
-    [compute setTexture:exclusionWeightTexture atIndex:3];
-    [compute setBuffer:referenceTimes offset:0 atIndex:0];
-    [compute setBytes:&p length:sizeof(p) atIndex:1];
-    [self dispatch:compute width:iw height:ih]; [compute endEncoding];
     id<MTLTexture> fastTexture=[self ensureSpatial:texture drawable:drawable command:command];
     p.use_spatial = fastTexture ? 1u : 0u;
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
@@ -1055,15 +1122,14 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
     [render setFragmentBytes:&p length:sizeof(p) atIndex:0];
     [render drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [render endEncoding];
     uint64_t epoch=schedule.epoch, sequence=++frameSequence;
-    double captured=[self now]; id<MTLBuffer> metaStats=metaSlots[mi].stats,
-        metaHits=metaSlots[mi].hits;
+    double captured=[self now];
     ++framesInFlight;
     [command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
         if (consumed) consumed();
         dispatch_async(dispatch_get_main_queue(), ^{
             if (framesInFlight) --framesInFlight;
             [self unpinSource:texture upload:upload];
-            [self pinMeta:metadata stats:metaStats hits:metaHits delta:-1];
+            if (!anime4kDirect) [self pinMeta:metadata stats:metaStats hits:metaHits delta:-1];
             if (cancelled || epoch!=schedule.epoch) return;
             if (completed.status==MTLCommandBufferStatusError) {
                 failed=YES; NSLog(@"Wine temporal: GPU presentation failed (%@)",completed.error);
@@ -1072,29 +1138,37 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
             lastRenderedParamTime=p.time;
             lastPresentedParent=parent; lastPresentedFrame=frame;
             lastDrawableSize=CGSizeMake(width,height);
-            if (sequence==1) NSLog(@"Wine temporal: GPU presentation active, %lux%lu source, %lu metadata bytes",
-                (unsigned long)iw,(unsigned long)ih,(unsigned long)metadata.length);
+            if (sequence==1) {
+                if (anime4kDirect)
+                    NSLog(@"Wine temporal: direct GPU Anime4K active, %lux%lu source",
+                        (unsigned long)iw,(unsigned long)ih);
+                else
+                    NSLog(@"Wine temporal: GPU presentation active, %lux%lu source, %lu metadata bytes",
+                        (unsigned long)iw,(unsigned long)ih,(unsigned long)metadata.length);
+            }
             if (trace && sequence%120==0 && completed.GPUEndTime>completed.GPUStartTime)
                 NSLog(@"Wine temporal: frame %llu GPU %.3f ms",(unsigned long long)sequence,
                     (completed.GPUEndTime-completed.GPUStartTime)*1000.0);
-            if (probedLibrary) {
-                const uint32_t *stats=(const uint32_t *)metaStats.contents;
-                const uint32_t *hits=(const uint32_t *)metaHits.contents;
-                double hitTime=[self now];
-                for (NSUInteger s=0;s<librarySlots;++s) if (hits[s]) slotLastHit[s]=hitTime;
-                if (trace && stats[0])
-                    NSLog(@"Wine temporal: library probed %u exact %u provisional %u slots %u",
-                        stats[0],stats[1],stats[2],[self libraryActiveCount]);
-            }
-            if (sequence>schedule.observed_sequence) {
-                wgdi_temporal_observe(&schedule,(const uint32_t *)metadata.contents,epoch,sequence,captured);
-                [analysedUpload release]; analysedUpload=[upload retain];
-                [analysedTexture release]; analysedTexture=[texture retain];
-                [self refine:request redraw:redraw];
+            if (!anime4kDirect) {
+                if (probedLibrary) {
+                    const uint32_t *stats=(const uint32_t *)metaStats.contents;
+                    const uint32_t *hits=(const uint32_t *)metaHits.contents;
+                    double hitTime=[self now];
+                    for (NSUInteger s=0;s<librarySlots;++s) if (hits[s]) slotLastHit[s]=hitTime;
+                    if (trace && stats[0])
+                        NSLog(@"Wine temporal: library probed %u exact %u provisional %u slots %u",
+                            stats[0],stats[1],stats[2],[self libraryActiveCount]);
+                }
+                if (sequence>schedule.observed_sequence) {
+                    wgdi_temporal_observe(&schedule,(const uint32_t *)metadata.contents,epoch,sequence,captured);
+                    [analysedUpload release]; analysedUpload=[upload retain];
+                    [analysedTexture release]; analysedTexture=[texture retain];
+                    [self refine:request redraw:redraw];
+                }
             }
             if (deferredSurface && redraw)
                 redraw();
-            else if ([self now]<fadeUntil && redraw)
+            else if (!anime4kDirect && [self now]<fadeUntil && redraw)
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/60),dispatch_get_main_queue(),redraw);
         });
     }];
@@ -1102,7 +1176,7 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
     [currentTexture release]; currentTexture=[texture retain];
     [upload retain]; [previousUpload release]; previousUpload=upload;
     [command presentDrawable:drawable]; [command commit]; seeded=YES;
-    lastMetaSubmitted=(unsigned)mi;
+    if (!anime4kDirect) lastMetaSubmitted=(unsigned)mi;
     return YES;
 }
 - (unsigned)libraryActiveCount
@@ -1456,13 +1530,15 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
     [job release]; [neural release]; [jobBuffer release]; [neuralBuffer release];
     [selected release]; [accepted release]; [metadata release]; [admissionChanges release];
 }
+- (BOOL)isDirectAnime4k { return anime4kDirect; }
 @end
 
 extern "C" __attribute__((visibility("default"))) id<WGDITemporalPresenter>
 wine_gdi_temporal_create(uint32_t abi, const char *resources)
 {
     if (abi!=WGDI_TEMPORAL_PRESENTER_ABI || !resources || resources[0]!='/') return nil;
-    id<WGDITemporalPresenter> presenter=[[WGDITemporalRenderer alloc] initWithResources:[NSString stringWithUTF8String:resources]];
-    if (presenter) NSLog(@"Wine temporal: GPU residual enabled, 16x16 detection, 256x256 scheduling, 200 ms quiet interval");
+    WGDITemporalRenderer *presenter=[[WGDITemporalRenderer alloc] initWithResources:[NSString stringWithUTF8String:resources]];
+    if (presenter && ![presenter isDirectAnime4k])
+        NSLog(@"Wine temporal: GPU residual enabled, 16x16 detection, 256x256 scheduling, 200 ms quiet interval");
     return presenter;
 }

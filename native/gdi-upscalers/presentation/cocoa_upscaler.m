@@ -123,7 +123,7 @@ static BOOL sparse_change(NSData *old, NSData *current, NSUInteger width, NSUInt
 {
     unsigned selected=selected_algorithm();
     const char *mode=getenv("WINE_GDI_TEMPORAL");
-    return (selected==WGDI_REALCUGAN || selected==UPSCALE_ADAPTIVE) && (!mode || strcmp(mode,"0"));
+    return (selected==WGDI_ANIME4K || selected==WGDI_REALCUGAN || selected==UPSCALE_ADAPTIVE) && (!mode || strcmp(mode,"0"));
 }
 - (BOOL)supportsTemporalSurfaces
 {
@@ -143,7 +143,7 @@ static BOOL sparse_change(NSData *old, NSData *current, NSUInteger width, NSUInt
         if (!metalFX) { [self release]; return nil; }
     }
     const char *mode = getenv("WINE_GDI_TEMPORAL");
-    if ((algorithm == WGDI_REALCUGAN || algorithm == UPSCALE_ADAPTIVE) && (!mode || strcmp(mode, "0"))) {
+    if ((algorithm == WGDI_ANIME4K || algorithm == WGDI_REALCUGAN || algorithm == UPSCALE_ADAPTIVE) && (!mode || strcmp(mode, "0"))) {
         NSString *resources = nil;
         backend_api(&resources);
         if (temporal_create) temporal = temporal_create(WGDI_TEMPORAL_PRESENTER_ABI, resources.fileSystemRepresentation);
@@ -218,7 +218,8 @@ static BOOL sparse_change(NSData *old, NSData *current, NSUInteger width, NSUInt
                 const struct wgdi_upscaler_api *api = backend_api(&resources);
                 char error[512] = "native temporal refinement unavailable";
                 if (api && !context) {
-                    struct wgdi_options options = {sizeof(options), WGDI_REALCUGAN, resources.fileSystemRepresentation, 2};
+                    unsigned temporalAlgorithm = algorithm == WGDI_ANIME4K ? WGDI_ANIME4K : WGDI_REALCUGAN;
+                    struct wgdi_options options = {sizeof(options), temporalAlgorithm, resources.fileSystemRepresentation, 2};
                     context = api->create(&options, error, sizeof(error));
                 }
                 NSData *completed = nil;
@@ -256,7 +257,7 @@ static BOOL sparse_change(NSData *old, NSData *current, NSUInteger width, NSUInt
     width:(NSUInteger)width height:(NSUInteger)height needsDisplay:(void (^)(void))redraw
 {
     if (!temporal && temporal_create && [WineGDIUpscaler temporalEnabled] && !neuralFailed &&
-        (algorithm == WGDI_REALCUGAN || algorithm == UPSCALE_ADAPTIVE))
+        (algorithm == WGDI_ANIME4K || algorithm == WGDI_REALCUGAN || algorithm == UPSCALE_ADAPTIVE))
     {
         NSString *resources = nil;
         backend_api(&resources);
@@ -319,7 +320,7 @@ static BOOL sparse_change(NSData *old, NSData *current, NSUInteger width, NSUInt
  * on the main thread; the worker owns immutable job snapshots. */
 - (CGImageRef) copyCompositeImage:(CGImageRef)image width:(NSUInteger)width height:(NSUInteger)height
 {
-    if (algorithm != WGDI_REALCUGAN && algorithm != UPSCALE_ADAPTIVE) return NULL;
+    if (algorithm != WGDI_ANIME4K && algorithm != WGDI_REALCUGAN && algorithm != UPSCALE_ADAPTIVE) return NULL;
     BOOL compatible = result && resultWidth == latestWidth && resultHeight == latestHeight &&
         resultOutputWidth == width && resultOutputHeight == height;
     if (!compatible)
@@ -362,7 +363,7 @@ static BOOL sparse_change(NSData *old, NSData *current, NSUInteger width, NSUInt
     if (!bitmap) { CGPathRelease(retained); return NULL; }
     CGImageRef fast = algorithm == UPSCALE_ADAPTIVE ? [self copyFastImage:image width:width height:height] : NULL;
     CGContextSetBlendMode(bitmap, kCGBlendModeCopy);
-    CGContextSetInterpolationQuality(bitmap, kCGInterpolationLow);
+    CGContextSetInterpolationQuality(bitmap, kCGInterpolationHigh);
     CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), fast ? fast : image);
     if (fast) CGImageRelease(fast);
     CGContextAddPath(bitmap, retained);
@@ -393,8 +394,15 @@ static BOOL sparse_change(NSData *old, NSData *current, NSUInteger width, NSUInt
     if (!iw || !ih || iw > 8192 || ih > 8192 || iw * ih > 32 * 1024 * 1024 ||
         width <= iw || height <= ih || width > 8192 || height > 8192 ||
         width * height > 32 * 1024 * 1024) return NULL;
-    BOOL neuralSize = iw <= 4096 && ih <= 4096 && iw * ih <= 2 * 1024 * 1024 &&
-                      width <= iw * 2 && height <= ih * 2;
+    BOOL neuralSource = iw <= 4096 && ih <= 4096 && iw * ih <= 2 * 1024 * 1024;
+    if ((algorithm == WGDI_ANIME4K || algorithm == WGDI_REALCUGAN) && neuralSource &&
+        (width > iw * 2 || height > ih * 2))
+    {
+        double factor = MIN((double)(iw * 2) / width, (double)(ih * 2) / height);
+        width = MAX(iw + 1, MIN(iw * 2, (NSUInteger)llround(width * factor)));
+        height = MAX(ih + 1, MIN(ih * 2, (NSUInteger)llround(height * factor)));
+    }
+    BOOL neuralSize = neuralSource && width <= iw * 2 && height <= ih * 2;
     if (algorithm != UPSCALE_METALFX && algorithm != UPSCALE_ADAPTIVE && !neuralSize) return NULL;
     if (iw != captureWidth || ih != captureHeight)
     {
@@ -542,7 +550,7 @@ static BOOL sparse_change(NSData *old, NSData *current, NSUInteger width, NSUInt
     CGColorSpaceRelease(space);
     if (!bitmap) { if (scaled) CGImageRelease(scaled); return NULL; }
     CGContextSetBlendMode(bitmap, kCGBlendModeCopy);
-    CGContextSetInterpolationQuality(bitmap, kCGInterpolationLow);
+    CGContextSetInterpolationQuality(bitmap, kCGInterpolationHigh);
     if (scaled)
         CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), scaled);
     else

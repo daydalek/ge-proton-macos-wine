@@ -10,8 +10,8 @@ class Anime4KBackend final : public UpscaleBackend
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLLibrary> library = nil;
-    id<MTLComputePipelineState> pipelines[5] = {};
-    id<MTLTexture> input = nil, features[2] = {}, output = nil;
+    id<MTLComputePipelineState> pipelines[4] = {};
+    id<MTLTexture> input = nil, features[4] = {}, output = nil;
     id<MTLBuffer> upload = nil, readback = nil;
     unsigned width = 0, height = 0;
     size_t input_stride = 0, output_stride = 0;
@@ -43,7 +43,7 @@ class Anime4KBackend final : public UpscaleBackend
         texture.storageMode = MTLStorageModePrivate;
         texture.usage = MTLTextureUsageShaderRead;
         input = [device newTextureWithDescriptor:texture];
-        texture.pixelFormat = MTLPixelFormatRGBA32Float;
+        texture.pixelFormat = MTLPixelFormatRGBA16Float;
         texture.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
         for (auto &feature : features) feature = [device newTextureWithDescriptor:texture];
         texture.pixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -55,7 +55,8 @@ class Anime4KBackend final : public UpscaleBackend
         output_stride = (size_t(w) * 8 + 255) & ~size_t(255);
         upload = [device newBufferWithLength:input_stride * h options:MTLResourceStorageModeShared];
         readback = [device newBufferWithLength:output_stride * h * 2 options:MTLResourceStorageModeShared];
-        if (!input || !features[0] || !features[1] || !output || !upload || !readback)
+        if (!input || !features[0] || !features[1] || !features[2] || !features[3] ||
+            !output || !upload || !readback)
             throw std::runtime_error("Anime4K texture or staging allocation failed");
         width = w;
         height = h;
@@ -75,8 +76,8 @@ public:
                 auto path = [NSString stringWithUTF8String:(resources + "/anime4k.metallib").c_str()];
                 library = [device newLibraryWithURL:[NSURL fileURLWithPath:path] error:&error];
                 if (!queue || !library) throw std::runtime_error("Anime4K shader library load failed");
-                const char *names[] = {"convolution0", "convolution1", "convolution2", "convolution3", "depth_to_space"};
-                for (unsigned i = 0; i < 5; ++i)
+                const char *names[] = {"pass0", "pass1", "pass2", "pass3"};
+                for (unsigned i = 0; i < 4; ++i)
                 {
                     id<MTLFunction> function = [library newFunctionWithName:[NSString stringWithUTF8String:names[i]]];
                     if (function) pipelines[i] = [device newComputePipelineStateWithFunction:function error:&error];
@@ -105,24 +106,42 @@ public:
                   sourceBytesPerImage:input_stride * height sourceSize:MTLSizeMake(width, height, 1)
                   toTexture:input destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
             [blit endEncoding];
-            id<MTLTexture> source = input;
-            for (unsigned i = 0; i < 5; ++i)
+            const MTLSize grid = MTLSizeMake(width, height, 1);
+            const MTLSize group = MTLSizeMake(8, 8, 1);
+            for (unsigned i = 0; i < 4; ++i)
             {
-                auto destination = i < 4 ? features[i % 2] : output;
                 auto encoder = [commands computeCommandEncoder];
                 if (!encoder) throw std::runtime_error("Anime4K encoder allocation failed");
                 [encoder setComputePipelineState:pipelines[i]];
-                [encoder setTexture:source atIndex:0];
-                if (i < 4) [encoder setTexture:destination atIndex:1];
+                if (i == 0)
+                {
+                    [encoder setTexture:input atIndex:0];
+                    [encoder setTexture:features[0] atIndex:1];
+                    [encoder setTexture:features[1] atIndex:2];
+                }
+                else if (i == 1)
+                {
+                    [encoder setTexture:features[0] atIndex:0];
+                    [encoder setTexture:features[1] atIndex:1];
+                    [encoder setTexture:features[2] atIndex:2];
+                    [encoder setTexture:features[3] atIndex:3];
+                }
+                else if (i == 2)
+                {
+                    [encoder setTexture:features[2] atIndex:0];
+                    [encoder setTexture:features[3] atIndex:1];
+                    [encoder setTexture:features[0] atIndex:2];
+                    [encoder setTexture:features[1] atIndex:3];
+                }
                 else
                 {
-                    [encoder setTexture:input atIndex:1];
-                    [encoder setTexture:destination atIndex:2];
+                    [encoder setTexture:features[0] atIndex:0];
+                    [encoder setTexture:features[1] atIndex:1];
+                    [encoder setTexture:input atIndex:2];
+                    [encoder setTexture:output atIndex:3];
                 }
-                [encoder dispatchThreads:MTLSizeMake(destination.width, destination.height, 1)
-                    threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                [encoder dispatchThreads:grid threadsPerThreadgroup:group];
                 [encoder endEncoding];
-                source = destination;
             }
             blit = [commands blitCommandEncoder];
             if (!blit) throw std::runtime_error("Anime4K readback encoder allocation failed");

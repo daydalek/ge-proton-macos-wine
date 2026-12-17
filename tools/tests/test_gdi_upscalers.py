@@ -70,6 +70,7 @@ class FrameAndShaderTests(unittest.TestCase):
         files = new_patch_files('patches/wine-ge/macos-gdi-upscalers.patch')
         for name in ('wine_gdi_upscaler.h', 'wine_gdi_frame_diff.h', 'wine_gdi_upscale_policy.h'):
             self.assertEqual(files[name], (NATIVE / 'include' / name).read_text(), name)
+        self.assertEqual(files['cocoa_upscaler.m'], (NATIVE / 'presentation/cocoa_upscaler.m').read_text(), 'cocoa_upscaler.m')
 
     def test_frontbuffer_temporal_patch_follows_opengl_temporal_dependencies(self):
         entries = [line.strip() for line in (ROOT / 'configs/crossover-patch-series.txt').read_text().splitlines()
@@ -90,18 +91,19 @@ class FrameAndShaderTests(unittest.TestCase):
         spec.loader.exec_module(module)
         source = module.SOURCE.read_text()
         generated = module.generate(source)
-        original = re.findall(r'mat4\(([^)]+)\)', source)
-        converted = re.findall(r'float4x4\((.*?)\) \* go_', generated)
-        self.assertEqual(len(original), 63)  # 9 first-layer taps, then 3 × 18 signed taps.
+        original = re.findall(r'MF[34]x4\(([^)]+)\)', source)
+        converted = re.findall(r'float[34]x4\((.*?)\) \* (?:s_[a-i]|n?[a-i][12]);', generated)
+        self.assertEqual(len(original), 270)  # 18 Pass1 MF3x4 + 72 Pass2 + 72 Pass3 + 108 Pass4 MF4x4.
         self.assertEqual(len(converted), len(original))
         number = r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?'
         for old, new in zip(original, converted):
             # Strip constructor names before comparing the exact scalar sequence.
             self.assertEqual(re.findall(number, old), re.findall(number, new.replace('float4', '')))
-        self.assertEqual(generated.count('kernel void convolution'), 4)
-        self.assertIn('features.read(gid / 2)[(gid.y % 2) * 2 + gid.x % 2]', generated)
+        for idx in range(4):
+            self.assertIn(f'kernel void pass{idx}(', generated)
+        self.assertIn('float3(target1.w, target2.w, target3.w)', generated)
         with self.assertRaises(ValueError):
-            module.generate(source.replace(' * go_0(-1.0, -1.0)', '', 1))
+            module.generate(source.replace('MulAdd(src[i - 1][j - 1], ', 'Broken(', 1))
 
 
 @unittest.skipUnless(sys.platform == 'darwin', 'macOS Objective-C adapter')
@@ -188,6 +190,12 @@ class AdapterTests(unittest.TestCase):
 
     def test_async_jobs_reject_stale_frames_with_mock_backend(self):
         self.run_probe('realcugan', 'neural', str(self.mock_library))
+
+    def test_anime4k_uses_temporal_presenter_with_anime4k_algorithm(self):
+        self.run_probe('anime4k', 'anime4k-temporal', str(self.mock_library))
+
+    def test_anime4k_clamps_over_2x_retina_targets_instead_of_bypassing(self):
+        self.run_probe('anime4k', 'anime4k-over-2x', str(self.mock_library))
 
     def test_picker_buttons_and_source_coordinates_in_real_panel(self):
         binary = self.path / 'picker-probe'

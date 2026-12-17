@@ -3,10 +3,11 @@
 #include <stdlib.h>
 
 static unsigned processCalls;
+static unsigned lastAlgorithm;
 
 static void *create_context(const struct wgdi_options *options, char *error, size_t size)
 {
-    (void)options;
+    lastAlgorithm = options ? options->algorithm : 0;
     (void)error;
     (void)size;
     return malloc(1);
@@ -42,3 +43,4 @@ const struct wgdi_upscaler_api *wgdi_upscaler_get_api(uint32_t version)
 }
 
 unsigned wgdi_mock_process_count(void) { return processCalls; }
+unsigned wgdi_mock_last_algorithm(void) { return lastAlgorithm; }

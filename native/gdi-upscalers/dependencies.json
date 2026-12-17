@@ -4,8 +4,8 @@
     "anime4k": {
       "upstream": "https://github.com/bloc97/Anime4K",
       "version": "v4.0.1",
-      "shader": "Anime4K_Upscale_CNN_x2_S.glsl",
-      "sha256": "4c53ec2e287908f7ee7bcb266b0170421626d663576468b7d7dafc62962649a4",
+      "shader": "Anime4K_Upscale_Denoise_L.hlsl",
+      "sha256": "f19e3b0f27f6bbd0df9dc034a21d2cc0d316dbab6a50d0b718aadc0a693aadbe",
       "license": "MIT"
     },
     "realcugan": {
