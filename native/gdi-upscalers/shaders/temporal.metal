@@ -300,7 +300,7 @@ fragment float4 temporal_fragment(TemporalVertex varying [[stage_in]],
 {
     constexpr sampler linear_sampler(coord::normalized, address::clamp_to_edge, filter::linear);
     float keep = weights.sample(linear_sampler, varying.uv).r;
-    float gate = exclusion.sample(linear_sampler, varying.uv).r;
+    float gate = p.use_spatial == 2u ? 1.0f : exclusion.sample(linear_sampler, varying.uv).r;
     float3 base = bilinear_linear(current, varying.uv);
     float3 detail = residual.sample(linear_sampler, varying.uv).rgb;
     float3 mixed = base + keep * detail;

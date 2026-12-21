@@ -1110,7 +1110,7 @@ static_assert(sizeof(wgdi_temporal_library_parameters) == 104, "Metal library pa
         [self dispatch:compute width:iw height:ih]; [compute endEncoding];
     }
     id<MTLTexture> fastTexture=[self ensureSpatial:texture drawable:drawable command:command];
-    p.use_spatial = fastTexture ? 1u : 0u;
+    p.use_spatial = fastTexture ? (adaptive ? 2u : 1u) : 0u;
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture=drawable.texture;
     pass.colorAttachments[0].loadAction=MTLLoadActionDontCare; pass.colorAttachments[0].storeAction=MTLStoreActionStore;

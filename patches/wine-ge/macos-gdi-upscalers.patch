@@ -84,7 +84,7 @@ diff --git a/dlls/winemac.drv/cocoa_upscaler.m b/dlls/winemac.drv/cocoa_upscaler
 new file mode 100644
 --- /dev/null
 +++ b/dlls/winemac.drv/cocoa_upscaler.m
-@@ -0,0 +1,581 @@
+@@ -0,0 +1,602 @@
 +/*
 + * Optional GDI upscaler selection and asynchronous neural presentation.
 + * Copyright 2026 GE-Proton macOS Wine PoC contributors
@@ -655,9 +655,30 @@ new file mode 100644
 +    }
 +    if (!CGPathIsEmpty(path))
 +    {
++        CGImageRef excludedSource = image;
++        CGImageRef fast = NULL;
++        if (algorithm == UPSCALE_ADAPTIVE)
++        {
++            if (fullCover)
++            {
++                if (!fastFailed && !metalFX)
++                {
++                    metalFX = [[WineSpatialScaler alloc] init];
++                    if (!metalFX) fastFailed = YES;
++                }
++                if (metalFX)
++                    fast = [metalFX copyScaledImage:image width:width height:height];
++            }
++            else
++            {
++                fast = [self copyFastImage:image width:width height:height];
++            }
++            if (fast) excludedSource = fast;
++        }
 +        CGContextAddPath(bitmap, path);
 +        CGContextClip(bitmap);
-+        CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), image);
++        CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), excludedSource);
++        if (fast) CGImageRelease(fast);
 +    }
 +    CGPathRelease(path);
 +    CGImageRef composed = CGBitmapContextCreateImage(bitmap);

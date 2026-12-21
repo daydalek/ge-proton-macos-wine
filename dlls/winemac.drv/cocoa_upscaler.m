@@ -625,9 +625,30 @@ static BOOL sparse_change(NSData *old, NSData *current, NSUInteger width, NSUInt
     }
     if (!CGPathIsEmpty(path))
     {
+        CGImageRef excludedSource = image;
+        CGImageRef fast = NULL;
+        if (algorithm == UPSCALE_ADAPTIVE)
+        {
+            if (fullCover)
+            {
+                if (!fastFailed && !metalFX)
+                {
+                    metalFX = [[WineSpatialScaler alloc] init];
+                    if (!metalFX) fastFailed = YES;
+                }
+                if (metalFX)
+                    fast = [metalFX copyScaledImage:image width:width height:height];
+            }
+            else
+            {
+                fast = [self copyFastImage:image width:width height:height];
+            }
+            if (fast) excludedSource = fast;
+        }
         CGContextAddPath(bitmap, path);
         CGContextClip(bitmap);
-        CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), image);
+        CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), excludedSource);
+        if (fast) CGImageRelease(fast);
     }
     CGPathRelease(path);
     CGImageRef composed = CGBitmapContextCreateImage(bitmap);
