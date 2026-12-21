@@ -1137,7 +1137,7 @@
       "file": "dlls/winemac.drv/cocoa_region_picker.h",
       "modification_date": "2026-11-24",
       "original_copyright_notices": [],
-      "sha256": "75869dd71752fa652cabf693500d5c360d87a0bea5eafcd0cc63d4f85110dda9"
+      "sha256": "bee3068bc60f024a8fa1393423cfce39b1325961c9d3e466ba68d69ae99b9218"
     },
     {
       "file": "dlls/winemac.drv/cocoa_spatial.h",
@@ -1167,7 +1167,7 @@
       "original_copyright_notices": [
         "Copyright 2026 GE-Proton macOS Wine PoC contributors"
       ],
-      "sha256": "7387b1d8a9de6b11ac308ef67074b3c6eda7a00ba39463c6a58bbbad07c9cf31"
+      "sha256": "c337d2e54f7c3484cd6b5a8cb6f405f0515106eb3ff0a16f8e4bd48625b970e2"
     },
     {
       "file": "dlls/winemac.drv/cocoa_vmr7.h",

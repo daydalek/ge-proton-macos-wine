@@ -2477,7 +2477,7 @@
       "license": "LGPL-2.1-or-later",
       "evidence": "file header",
       "source_origin": "GE-Proton macOS Wine PoC new source",
-      "source_sha256": "d5f5263649237d6717155ded2a470c4de9a09a4143dd7797d8ccc8d2b6a6257c",
+      "source_sha256": "f104c360d81245f039d3d82fa1422b4c0c6b24f9fc360ca43e23ad6cbf1a8803",
       "copyright_notices": [
         "Copyright 2026 GE-Proton macOS Wine PoC contributors"
       ]
@@ -2654,7 +2654,7 @@
       "license": "LGPL-2.1-or-later",
       "evidence": "file header",
       "source_origin": "GE-Proton macOS Wine PoC new source",
-      "source_sha256": "530b81fc05cf86731da93291468fdf36c31de6f08573c87baabd89df398b14db",
+      "source_sha256": "623cb7c26e0491428e59aa4fe01459f1d1c606e759763bcd1611034a92c35500",
       "copyright_notices": []
     },
     {
@@ -3253,7 +3253,7 @@
     "patches/wine-ge/ddraw-external-mode-loss.patch": "3fa1bea92474b7d277dfb2d35d6899c1aad2b99a21da48438b0b45aee4dee8bc",
     "patches/wine-ge/ddraw-windowed-swapchain-mode-size.patch": "fe0fc0de1ff0b07ddfaaa29bfc047e95c76c1c26831fdec5702cf70bd050c686",
     "patches/wine-ge/macos-metalfx-spatial.patch": "2601c79bd715d5e4833271838961410f7292376fe6527aacfb94a122b6fb56b3",
-    "patches/wine-ge/macos-gdi-upscalers.patch": "ce7673200cc1872ea4a58471c4fd42364265a68cc886dd47466bb66ef4b57140",
+    "patches/wine-ge/macos-gdi-upscalers.patch": "286e1804575617ae5aaac0a859e537d118581cdbd1df186e1d686fb0ad3901fc",
     "patches/crossover/mfreadwrite-d3d11-allocator-attributes.patch": "0e5264ebd573ffd6f05fbc4d6f91c7c0391335b9fc3f9f715615ee04b44ef46f",
     "patches/crossover/winedmo-decoder-output-allocator-attributes.patch": "f363f99caba055b9091e6fdc49a8976ace52e779ca97184081103f0e239ef369",
     "patches/crossover/quartz-vfs-probe-lifetime.patch": "2bc09520e95438cc76730897d183ca6d8f81502458a4b24db73dede9cf065fe2",
