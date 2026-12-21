@@ -113,19 +113,27 @@ static void wgdi_region_picker_teardown(BOOL ownerAlive);
 - (void)placeOnScreen:(NSScreen *)screen;
 @end
 
+static BOOL wgdi_picker_auto_offers(void)
+{
+    const char *mode = getenv("WINE_GDI_UPSCALER");
+    if (!mode || !*mode) return NO;
+    return !strcmp(mode, "realcugan") || !strcmp(mode, "adaptive");
+}
+
 @implementation WineGDIRegionPickerView
 + (BOOL)shouldOfferForImage:(CGImageRef)image profile:(NSString *)file
 {
     (void)image;
-    if ([wgdi_picker_token() isEqualToString:@"off"]) return NO;
+    NSString *request = wgdi_picker_token();
+    if ([request isEqualToString:@"off"]) return NO;
+    BOOL autoMode = [request isEqualToString:@"auto"];
     BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:file];
-    BOOL needed = !exists;
+    BOOL needed = !exists && (!autoMode || wgdi_picker_auto_offers());
     if (exists) {
         NSString *content = [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:NULL];
         char savedToken[128] = {0};
         if (content) sscanf(content.UTF8String, "# request=%127s", savedToken);
-        NSString *request = wgdi_picker_token();
-        if (![request isEqualToString:@"auto"] && ![request isEqualToString:[NSString stringWithUTF8String:savedToken]]) needed = YES;
+        if (!autoMode && ![request isEqualToString:[NSString stringWithUTF8String:savedToken]]) needed = YES;
     }
     return needed;
 }

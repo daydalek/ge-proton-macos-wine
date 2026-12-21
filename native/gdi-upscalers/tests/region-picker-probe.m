@@ -198,6 +198,21 @@ int main(void)
 
     {
         [[NSFileManager defaultManager] removeItemAtPath:profile error:NULL];
+        setenv("WINE_GDI_UPSCALER_PICK", "auto", 1);
+        setenv("WINE_GDI_UPSCALER", "metalfx", 1);
+        CHECK(![WineGDIRegionPickerView shouldOfferForImage:image profile:profile]);
+        setenv("WINE_GDI_UPSCALER", "anime4k", 1);
+        CHECK(![WineGDIRegionPickerView shouldOfferForImage:image profile:profile]);
+        setenv("WINE_GDI_UPSCALER", "realcugan", 1);
+        CHECK([WineGDIRegionPickerView shouldOfferForImage:image profile:profile]);
+        setenv("WINE_GDI_UPSCALER", "adaptive", 1);
+        CHECK([WineGDIRegionPickerView shouldOfferForImage:image profile:profile]);
+        setenv("WINE_GDI_UPSCALER", "metalfx", 1);
+        setenv("WINE_GDI_UPSCALER_PICK", "explicit-token-1", 1);
+        CHECK([WineGDIRegionPickerView shouldOfferForImage:image profile:profile]);
+        setenv("WINE_GDI_UPSCALER_PICK", "auto", 1);
+        setenv("WINE_GDI_UPSCALER", "realcugan", 1);
+
         WineGDIRegionPickerPanel *empty = [[WineGDIRegionPickerPanel alloc] initWithImage:image profile:profile];
         WineGDIRegionPickerView *pv = (WineGDIRegionPickerView *)empty.contentView;
         [pv clearAndSave:nil];
