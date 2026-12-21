@@ -433,6 +433,8 @@ static LRESULT WINAPI ime_ui_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
     case WM_IME_NOTIFY:
         return ime_ui_notify( himc, hwnd, wparam, lparam );
     case WM_IME_CONTROL:
+        /* The built-in IME has no status window, so it is already closed. */
+        if (wparam == IMC_CLOSESTATUSWINDOW) return 0;
         FIXME( "hwnd %p, himc %p, msg %s, wparam %s, lparam %#Ix stub!\n", hwnd, himc,
                debugstr_wm_ime(msg), debugstr_imc(wparam), lparam );
         return 1;
