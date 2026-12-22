@@ -451,6 +451,11 @@ static void dump_irp_params( const char *prefix, const union irp_params *data )
                  prefix, data->ob.operation, data->ob.object_type, data->ob.id,
                  data->ob.access, data->ob.is_post, data->ob.status );
         break;
+    case IRP_CALL_IMG:
+        fprintf( stderr, "%s{IMG,id=%u,charact=%04x,size=%u,name_len=%u}",
+                 prefix, data->img.id, data->img.image_charact, data->img.map_size,
+                 data->img.name_len );
+        break;
     }
 }
 

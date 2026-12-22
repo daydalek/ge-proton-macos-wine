@@ -882,6 +882,12 @@ static struct iosb *create_iosb( const void *in_data, data_size_t in_size, data_
     return iosb;
 }
 
+/* allocate an iosb carrying input data (used by server-initiated IRPs) */
+struct iosb *create_iosb_buffer( const void *in_data, data_size_t in_size )
+{
+    return create_iosb( in_data, in_size, 0 );
+}
+
 /* create an async associated with iosb for async-based requests
  * returned async must be passed to async_handoff */
 struct async *create_request_async( struct fd *fd, unsigned int comp_flags, const struct async_data *data, int is_system )

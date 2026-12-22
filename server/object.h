@@ -170,6 +170,9 @@ extern void free_kernel_objects( struct object *obj );
 #define OBJ_NOTIFY_HANDLE_DUPLICATE  2
 extern void notify_ob_operation( unsigned int object_type, unsigned int operation, int is_post,
                                  unsigned int id, unsigned int access, unsigned int status );
+extern void notify_image_load( unsigned int id, const void *name, data_size_t name_len,
+                               unsigned int image_charact, unsigned int map_size,
+                               unsigned int machine, unsigned int contains_code );
 /* grab/release_object can take any pointer, but you better make sure */
 /* that the thing pointed to starts with a struct object... */
 extern struct object *grab_object( void *obj );

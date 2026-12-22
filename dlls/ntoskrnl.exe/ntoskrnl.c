@@ -1018,6 +1018,42 @@ static NTSTATUS dispatch_ob( struct dispatch_context *context )
     return STATUS_SUCCESS;
 }
 
+/* cross-process image-load notification (see PsSetLoadImageNotifyRoutineEx) */
+static NTSTATUS dispatch_img( struct dispatch_context *context )
+{
+    static const WCHAR emptyW[] = {0};
+    UNICODE_STRING name;
+    IMAGE_INFO info;
+    HANDLE pid = UlongToHandle( context->params.img.id );
+    unsigned int i;
+
+    if (context->in_buff && context->in_size && context->params.img.name_len <= context->in_size)
+    {
+        name.Buffer = context->in_buff;
+        name.Length = context->params.img.name_len;
+        name.MaximumLength = context->params.img.name_len;
+    }
+    else
+    {
+        name.Buffer = (WCHAR *)emptyW;
+        name.Length = 0;
+        name.MaximumLength = 0;
+    }
+
+    memset( &info, 0, sizeof(info) );
+    info.ImageAddressingMode = IMAGE_ADDRESSING_MODE_32BIT;
+    info.ImageBase = NULL;
+    info.ImageSize = context->params.img.map_size;
+
+    TRACE( "img %s pid %u size %u\n", debugstr_us(&name), context->params.img.id,
+           context->params.img.map_size );
+
+    for (i = 0; i < load_image_notify_routine_count; i++)
+        load_image_notify_routines[i]( &name, pid, &info );
+
+    return STATUS_SUCCESS;
+}
+
 typedef NTSTATUS (*dispatch_func)( struct dispatch_context *context );
 
 static const dispatch_func dispatch_funcs[] =
@@ -1032,7 +1068,8 @@ static const dispatch_func dispatch_funcs[] =
     dispatch_volume,   /* IRP_CALL_VOLUME */
     dispatch_free,     /* IRP_CALL_FREE */
     dispatch_cancel,   /* IRP_CALL_CANCEL */
-    dispatch_ob        /* IRP_CALL_OB */
+    dispatch_ob,       /* IRP_CALL_OB */
+    dispatch_img       /* IRP_CALL_IMG */
 };
 
 /* helper function to update service status */
@@ -4405,6 +4442,14 @@ NTSTATUS WINAPI PsSetLoadImageNotifyRoutineEx(PLOAD_IMAGE_NOTIFY_ROUTINE routine
         return STATUS_INSUFFICIENT_RESOURCES;
 
     load_image_notify_routines[load_image_notify_routine_count++] = routine;
+
+    /* ask the server to forward image loads from other processes */
+    SERVER_START_REQ( ob_register_callbacks )
+    {
+        req->manager = wine_server_obj_handle( get_device_manager() );
+        wine_server_call( req );
+    }
+    SERVER_END_REQ;
 
     return STATUS_SUCCESS;
 }

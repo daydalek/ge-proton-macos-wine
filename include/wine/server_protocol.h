@@ -750,7 +750,8 @@ enum irp_type
     IRP_CALL_VOLUME,
     IRP_CALL_FREE,
     IRP_CALL_CANCEL,
-    IRP_CALL_OB
+    IRP_CALL_OB,
+    IRP_CALL_IMG
 };
 
 union irp_params
@@ -832,6 +833,16 @@ union irp_params
         unsigned int     status;
         int              __pad;
     } ob;
+    struct
+    {
+        enum irp_type    type;
+        unsigned int     id;
+        unsigned int     image_charact;
+        unsigned int     map_size;
+        unsigned int     machine;
+        unsigned int     contains_code;
+        unsigned int     name_len;
+    } img;
 };
 
 
@@ -7138,6 +7149,6 @@ union generic_reply
     struct ob_unregister_callbacks_reply ob_unregister_callbacks_reply;
 };
 
-#define SERVER_PROTOCOL_VERSION 1811
+#define SERVER_PROTOCOL_VERSION 1812
 
 #endif /* __WINE_WINE_SERVER_PROTOCOL_H */

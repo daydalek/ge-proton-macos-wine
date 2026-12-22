@@ -766,7 +766,8 @@ enum irp_type
     IRP_CALL_VOLUME,
     IRP_CALL_FREE,
     IRP_CALL_CANCEL,
-    IRP_CALL_OB
+    IRP_CALL_OB,
+    IRP_CALL_IMG
 };
 
 union irp_params
@@ -848,6 +849,16 @@ union irp_params
         unsigned int     status;    /* NTSTATUS (post-operation only) */
         int              __pad;
     } ob;
+    struct
+    {
+        enum irp_type    type;      /* IRP_CALL_IMG */
+        unsigned int     id;        /* target process id */
+        unsigned int     image_charact; /* IMAGE_FILE_* characteristics */
+        unsigned int     map_size;  /* size of the mapped image */
+        unsigned int     machine;   /* IMAGE_FILE_MACHINE_* */
+        unsigned int     contains_code; /* image contains executable code */
+        unsigned int     name_len;  /* image name length (bytes) in the input buffer */
+    } img;
 };
 
 /* information about a PE image mapping, roughly equivalent to SECTION_IMAGE_INFORMATION */

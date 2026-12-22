@@ -1116,6 +1116,15 @@ static void kill_all_processes(void)
     }
 }
 
+/* replay every currently-mapped PE image to interested device managers */
+void replay_image_loads(void)
+{
+    struct process *process;
+
+    LIST_FOR_EACH_ENTRY( process, &process_list, struct process, entry )
+        notify_process_images( process );
+}
+
 /* kill all processes being attached to a console renderer */
 void kill_console_processes( struct thread *renderer, int exit_code )
 {

@@ -109,6 +109,10 @@ extern int process_set_debugger( struct process *process, struct thread *thread 
 extern void debugger_detach( struct process *process, struct debug_obj *debug_obj );
 extern int set_process_debug_flag( struct process *process, int flag );
 
+/* cross-process load-image notification helpers */
+extern void notify_process_images( struct process *process );
+extern void replay_image_loads(void);
+
 extern void add_process_thread( struct process *process,
                                 struct thread *thread );
 extern void remove_process_thread( struct process *process,
