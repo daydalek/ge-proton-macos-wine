@@ -1856,15 +1856,23 @@ void macdrv_window_frame_changed(HWND hwnd, const macdrv_event *event)
     width = rect.right - rect.left;
     height = rect.bottom - rect.top;
 
+    /* Cocoa may move the 1x1 placeholder below the menu bar. Preserve the
+     * empty Win32 window's origin as well as its size: a subsequent resize
+     * with SWP_NOMOVE may rely on that origin to cover the screen. */
+    if (IsRectEmpty(&data->rects.window) && width == 1 && height == 1)
+    {
+        release_win_data(data);
+        return;
+    }
+
     if (data->rects.window.left == rect.left && data->rects.window.top == rect.top)
         flags |= SWP_NOMOVE;
     else
         TRACE("%p moving from (%d,%d) to (%d,%d)\n", hwnd, data->rects.window.left,
               data->rects.window.top, rect.left, rect.top);
 
-    if ((data->rects.window.right - data->rects.window.left == width &&
-         data->rects.window.bottom - data->rects.window.top == height) ||
-        (IsRectEmpty(&data->rects.window) && width == 1 && height == 1))
+    if (data->rects.window.right - data->rects.window.left == width &&
+        data->rects.window.bottom - data->rects.window.top == height)
         flags |= SWP_NOSIZE;
     else
         TRACE("%p resizing from (%dx%d) to (%dx%d)\n", hwnd, data->rects.window.right - data->rects.window.left,
