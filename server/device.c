@@ -93,6 +93,7 @@ struct device_manager
     struct list            devices;        /* list of devices */
     struct list            requests;       /* list of pending irps across all devices */
     struct list            ob_entry;       /* entry in the ob_managers list */
+    process_id_t           ob_host;        /* process that registered for the notifications */
     struct irp_call       *current_call;   /* call currently executed on client side */
     struct wine_rb_tree    kernel_objects; /* map of objects that have client side pointer associated */
 };
@@ -903,6 +904,8 @@ static void set_ob_notifications( struct device_manager *manager, int enable )
 {
     if (enable)
     {
+        /* the driver host that asks; its own handle opens are not reported to it (see below) */
+        manager->ob_host = get_process_id( current->process );
         if (list_empty( &manager->ob_entry )) list_add_tail( &ob_managers, &manager->ob_entry );
     }
     else if (!list_empty( &manager->ob_entry )) list_remove( &manager->ob_entry );
@@ -929,6 +932,10 @@ void notify_ob_operation( unsigned int object_type, unsigned int operation, int 
 
     LIST_FOR_EACH_ENTRY( manager, &ob_managers, struct device_manager, ob_entry )
     {
+        /* Not a handle the driver host opened itself: ntoskrnl opens the process or thread a
+         * notification is about to hand it to the driver's callbacks, and reporting that open
+         * would queue the next notification, endlessly. */
+        if (current && get_process_id( current->process ) == manager->ob_host) continue;
         if ((irp = create_irp( NULL, &params, NULL )))
         {
             add_irp_to_queue( manager, irp, NULL );
