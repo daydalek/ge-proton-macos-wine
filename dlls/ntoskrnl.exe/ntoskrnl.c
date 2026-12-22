@@ -1404,6 +1404,15 @@ void WINAPI IoQueueWorkItem( PIO_WORKITEM work_item, PIO_WORKITEM_ROUTINE worker
 }
 
 /***********************************************************************
+ *           IoGetBaseFileSystemDeviceObject   (NTOSKRNL.EXE.@)
+ */
+DEVICE_OBJECT *WINAPI IoGetBaseFileSystemDeviceObject( FILE_OBJECT *file )
+{
+    FIXME( "semi-stub: %p\n", file );
+    return NULL;
+}
+
+/***********************************************************************
  *           IoGetAttachedDevice   (NTOSKRNL.EXE.@)
  */
 DEVICE_OBJECT* WINAPI IoGetAttachedDevice( DEVICE_OBJECT *device )
@@ -2714,6 +2723,15 @@ ULONG WINAPI PsGetProcessSessionId( PEPROCESS process )
 {
     TRACE("%p -> %lu", process, process->session_id);
     return process->session_id;
+}
+
+/*********************************************************************
+ *           PsGetProcessExitProcessCalled    (NTOSKRNL.@)
+ */
+BOOLEAN WINAPI PsGetProcessExitProcessCalled( PEPROCESS process )
+{
+    TRACE( "%p\n", process );
+    return FALSE;
 }
 
 /*********************************************************************
@@ -4778,6 +4796,16 @@ BOOLEAN WINAPI SePrivilegeCheck(PRIVILEGE_SET *privileges, SECURITY_SUBJECT_CONT
 }
 
 /*********************************************************************
+ *           SeQueryInformationToken    (NTOSKRNL.@)
+ */
+NTSTATUS WINAPI SeQueryInformationToken(PACCESS_TOKEN token, TOKEN_INFORMATION_CLASS token_info_class, PVOID *token_info)
+{
+    FIXME("stub: %p %u %p\n", token, token_info_class, token_info);
+    if (token_info) *token_info = NULL;
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+/*********************************************************************
  *           SeLocateProcessImageName    (NTOSKRNL.@)
  */
 NTSTATUS WINAPI SeLocateProcessImageName(PEPROCESS process, UNICODE_STRING **image_name)
@@ -5230,6 +5258,107 @@ NTSTATUS WINAPI EtwUnregister(REGHANDLE handle)
 {
     FIXME("handle %I64x\n", handle);
     return STATUS_SUCCESS;
+}
+
+/*********************************************************************
+ *           InbvAcquireDisplayOwnership    (NTOSKRNL.@)
+ */
+void WINAPI InbvAcquireDisplayOwnership(void)
+{
+    TRACE("\n");
+}
+
+/*********************************************************************
+ *           InbvResetDisplay    (NTOSKRNL.@)
+ */
+BOOLEAN WINAPI InbvResetDisplay(void)
+{
+    TRACE("\n");
+    return TRUE;
+}
+
+/*********************************************************************
+ *           InbvCheckDisplayOwnership    (NTOSKRNL.@)
+ */
+BOOLEAN WINAPI InbvCheckDisplayOwnership(void)
+{
+    TRACE("\n");
+    return TRUE;
+}
+
+/*********************************************************************
+ *           InbvNotifyDisplayOwnershipLost    (NTOSKRNL.@)
+ */
+void WINAPI InbvNotifyDisplayOwnershipLost(void *callback)
+{
+    TRACE("%p\n", callback);
+}
+
+/*********************************************************************
+ *           InbvDisplayString    (NTOSKRNL.@)
+ */
+void WINAPI InbvDisplayString(char *string)
+{
+    TRACE("%s\n", debugstr_a(string));
+}
+
+/*********************************************************************
+ *           InbvEnableBootDriver    (NTOSKRNL.@)
+ */
+void WINAPI InbvEnableBootDriver(BOOLEAN enable)
+{
+    TRACE("%u\n", enable);
+}
+
+/*********************************************************************
+ *           InbvEnableDisplayString    (NTOSKRNL.@)
+ */
+BOOLEAN WINAPI InbvEnableDisplayString(BOOLEAN enable)
+{
+    TRACE("%u\n", enable);
+    return TRUE;
+}
+
+/*********************************************************************
+ *           InbvInstallDisplayStringFilter    (NTOSKRNL.@)
+ */
+void WINAPI InbvInstallDisplayStringFilter(void *filter)
+{
+    TRACE("%p\n", filter);
+}
+
+/*********************************************************************
+ *           InbvIsBootDriverInstalled    (NTOSKRNL.@)
+ */
+BOOLEAN WINAPI InbvIsBootDriverInstalled(void)
+{
+    TRACE("\n");
+    return FALSE;
+}
+
+/*********************************************************************
+ *           InbvSetScrollRegion    (NTOSKRNL.@)
+ */
+void WINAPI InbvSetScrollRegion(ULONG left, ULONG top, ULONG right, ULONG bottom)
+{
+    TRACE("%lu %lu %lu %lu\n", left, top, right, bottom);
+}
+
+/*********************************************************************
+ *           InbvSetTextColor    (NTOSKRNL.@)
+ */
+ULONG WINAPI InbvSetTextColor(ULONG color)
+{
+    TRACE("%lx\n", color);
+    return 0;
+}
+
+/*********************************************************************
+ *           InbvSolidColorFill    (NTOSKRNL.@)
+ */
+void WINAPI InbvSolidColorFill(ULONG left, ULONG top, ULONG right, ULONG bottom, ULONG color)
+{
+    TRACE("%lu %lu %lu %lu %lx\n", left, top, right, bottom, color);
 }
 
 /*****************************************************
