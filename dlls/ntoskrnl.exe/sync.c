@@ -462,6 +462,20 @@ void WINAPI KeAcquireGuardedMutex(PKGUARDED_MUTEX mutex)
 }
 
 /***********************************************************************
+ *           KeTryToAcquireGuardedMutex   (NTOSKRNL.EXE.@)
+ */
+BOOLEAN WINAPI KeTryToAcquireGuardedMutex(PKGUARDED_MUTEX mutex)
+{
+    TRACE("mutex %p.\n", mutex);
+
+    /* Acquire only when free (FM_LOCK_BIT -> 0), atomically. A decrement-then-restore
+     * transiently leaves Count decremented, so a concurrent release can signal the
+     * event for a waiter that never waited (and the next real waiter then passes
+     * while the lock is still held). */
+    return InterlockedCompareExchange( &mutex->Count, 0, FM_LOCK_BIT ) == FM_LOCK_BIT;
+}
+
+/***********************************************************************
  *           KeReleaseGuardedMutexUnsafe   (NTOSKRNL.EXE.@)
  */
 void WINAPI KeReleaseGuardedMutexUnsafe(PKGUARDED_MUTEX mutex)

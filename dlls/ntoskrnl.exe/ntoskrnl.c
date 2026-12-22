@@ -219,6 +219,17 @@ void WINAPI ObDereferenceObject( void *obj )
     LeaveCriticalSection( &obref_cs );
 }
 
+/***********************************************************************
+ *           ObDereferenceObjectDeferDelete   (NTOSKRNL.EXE.@)
+ */
+void WINAPI ObDereferenceObjectDeferDelete( void *obj )
+{
+    /* The documented behaviour queues deletion to a worker thread so it happens
+     * at PASSIVE_LEVEL; dereferencing directly is a faithful semi-stub. */
+    FIXME( "(%p): semi-stub, dereferencing directly.\n", obj );
+    ObDereferenceObject( obj );
+}
+
 void ObReferenceObject( void *obj )
 {
     struct object_header *header = (struct object_header*)obj - 1;
@@ -2845,6 +2856,19 @@ ULONG WINAPI KeQueryTimeIncrement(void)
     return 10000;
 }
 
+/***********************************************************************
+ *           KeIpiGenericCall   (NTOSKRNL.EXE.@)
+ */
+typedef ULONG_PTR (WINAPI *KIPI_BROADCAST_WORKER)(ULONG_PTR);
+
+ULONG_PTR WINAPI KeIpiGenericCall(KIPI_BROADCAST_WORKER function, ULONG_PTR context)
+{
+    /* Real Windows broadcasts the worker to every active processor and waits for
+     * all of them. Running it once, on the caller, is the safe semi-stub: the
+     * result is returned and no caller blocks on an IPI we cannot deliver. */
+    FIXME("(%p, %#Ix): semi-stub, running on the calling processor only.\n", function, context);
+    return function(context);
+}
 
 /***********************************************************************
  *           KeSetPriorityThread   (NTOSKRNL.EXE.@)
@@ -2911,6 +2935,37 @@ void WINAPI KeRevertToUserAffinityThreadEx(KAFFINITY affinity)
 
     NtSetInformationThread(GetCurrentThread(), ThreadGroupInformation, &new, sizeof(new));
     thread->user_affinity = affinity;
+}
+
+/***********************************************************************
+ *           KeSetSystemGroupAffinityThread   (NTOSKRNL.EXE.@)
+ */
+void WINAPI KeSetSystemGroupAffinityThread(PGROUP_AFFINITY affinity, PGROUP_AFFINITY previous)
+{
+    GROUP_AFFINITY old;
+
+    TRACE("affinity %p, previous %p.\n", affinity, previous);
+
+    memset(&old, 0, sizeof(old));
+    NtQueryInformationThread(GetCurrentThread(), ThreadGroupInformation,
+                             &old, sizeof(old), NULL);
+    if (previous) *previous = old;
+
+    if (affinity)
+        NtSetInformationThread(GetCurrentThread(), ThreadGroupInformation,
+                               affinity, sizeof(*affinity));
+}
+
+/***********************************************************************
+ *           KeRevertToUserGroupAffinityThread   (NTOSKRNL.EXE.@)
+ */
+void WINAPI KeRevertToUserGroupAffinityThread(PGROUP_AFFINITY previous)
+{
+    TRACE("previous %p.\n", previous);
+
+    if (previous)
+        NtSetInformationThread(GetCurrentThread(), ThreadGroupInformation,
+                               previous, sizeof(*previous));
 }
 
 /***********************************************************************
@@ -3400,6 +3455,14 @@ HANDLE WINAPI PsGetCurrentThreadId(void)
     return KeGetCurrentThread()->id.UniqueThread;
 }
 
+/***********************************************************************
+ *           PsGetCurrentThreadTeb   (NTOSKRNL.EXE.@)
+ */
+TEB *WINAPI PsGetCurrentThreadTeb(void)
+{
+    return NtCurrentTeb();
+}
+
 
 /***********************************************************************
  *           PsIsSystemThread   (NTOSKRNL.EXE.@)
@@ -3672,6 +3735,24 @@ ULONG WINAPI KeGetCurrentProcessorNumberEx(PPROCESSOR_NUMBER process_number)
     }
 
     return cur_number;
+}
+
+/***********************************************************************
+ *          KeGetProcessorNumberFromIndex   (NTOSKRNL.EXE.@)
+ */
+NTSTATUS WINAPI KeGetProcessorNumberFromIndex(ULONG index, PPROCESSOR_NUMBER number)
+{
+    ULONG count = KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
+
+    TRACE("index %lu, number %p.\n", index, number);
+
+    if (!number) return STATUS_INVALID_PARAMETER;
+    if (index >= count) return STATUS_INVALID_PARAMETER;
+
+    number->Group = 0;
+    number->Reserved = 0;
+    number->Number = index;
+    return STATUS_SUCCESS;
 }
 
 /***********************************************************************
@@ -4871,6 +4952,12 @@ void WINAPI KfRaiseIrql(KIRQL new, KIRQL *old)
 void WINAPI KeLowerIrql(KIRQL new)
 {
     FIXME("new %u: stub.\n", new);
+}
+
+KIRQL WINAPI KeGetCurrentIrql(void)
+{
+    FIXME("stub.\n");
+    return 0; /* PASSIVE_LEVEL */
 }
 
 #endif

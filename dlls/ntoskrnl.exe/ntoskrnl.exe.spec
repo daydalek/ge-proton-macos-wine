@@ -54,6 +54,7 @@
 @ stdcall -fastcall KeAcquireInStackQueuedSpinLockAtDpcLevel(ptr ptr)
 @ stdcall KeAcquireGuardedMutexUnsafe(ptr)
 @ stdcall KeAcquireGuardedMutex(ptr)
+@ stdcall KeTryToAcquireGuardedMutex(ptr)
 @ stdcall KeEnterGuardedRegion()
 @ stdcall KeExpandKernelStackAndCallout(ptr ptr long)
 @ stdcall KeExpandKernelStackAndCalloutEx(ptr ptr long long ptr)
@@ -566,6 +567,8 @@
 @ stdcall KeFlushQueuedDpcs()
 @ stdcall KeGetCurrentProcessorNumber() NtGetCurrentProcessorNumber
 @ stdcall KeGetCurrentProcessorNumberEx(ptr)
+@ stdcall KeGetCurrentIrql()
+@ stdcall KeGetProcessorNumberFromIndex(long ptr)
 @ stdcall KeGetCurrentThread()
 @ stub KeGetPreviousMode
 @ stub KeGetRecommendedSharedDataAlignment
@@ -648,6 +651,7 @@
 @ stub KeRestoreFloatingPointState
 @ stdcall KeRevertToUserAffinityThread()
 @ stdcall KeRevertToUserAffinityThreadEx(long)
+@ stdcall KeRevertToUserGroupAffinityThread(ptr)
 @ stub KeRundownQueue
 @ stub KeSaveFloatingPointState
 @ stub KeSaveStateForHibernate
@@ -664,6 +668,7 @@
 @ stub KeSetProfileIrql
 @ stdcall KeSetSystemAffinityThread(long)
 @ stdcall KeSetSystemAffinityThreadEx(long)
+@ stdcall KeSetSystemGroupAffinityThread(ptr ptr)
 @ stdcall KeSetTargetProcessorDpc(ptr long)
 @ stdcall KeSetTargetProcessorDpcEx(ptr ptr)
 @ stub KeSetTimeIncrement
@@ -687,6 +692,7 @@
 @ stub KiDeliverApc
 @ stub KiDispatchInterrupt
 @ stub KiEnableTimerWatchdog
+@ stdcall KeIpiGenericCall(ptr long)
 @ stub KiIpiServiceRoutine
 @ stub KiUnexpectedInterrupt
 @ stdcall LdrAccessResource(long ptr ptr ptr)
@@ -855,6 +861,7 @@
 @ stub ObCreateObject
 @ stub ObCreateObjectType
 @ stdcall ObDereferenceObject(ptr)
+@ stdcall ObDereferenceObjectDeferDelete(ptr)
 @ stub ObDereferenceSecurityDescriptor
 @ stub ObFindHandleForObject
 @ stdcall ObGetFilterVersion()
@@ -915,6 +922,7 @@
 @ stdcall PsGetCurrentProcessSessionId()
 @ stdcall PsGetCurrentThread() KeGetCurrentThread
 @ stdcall PsGetCurrentThreadId()
+@ stdcall PsGetCurrentThreadTeb()
 @ stub PsGetCurrentThreadPreviousMode
 @ stub PsGetCurrentThreadStackBase
 @ stub PsGetCurrentThreadStackLimit
