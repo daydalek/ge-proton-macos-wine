@@ -1698,6 +1698,7 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
 
     old_fullscreen = data->fullscreen;
     data->fullscreen = fullscreen;
+    macdrv_surface_set_fullscreen(surface, fullscreen);
     old_rects = data->rects;
     data->rects = *new_rects;
 

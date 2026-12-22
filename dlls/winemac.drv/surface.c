@@ -50,6 +50,7 @@ struct macdrv_window_surface
     CGDataProviderRef       provider;
     CGSize                  last_gdi_logical_size;
     BOOL                    has_gdi_logical_size;
+    BOOL                    fullscreen;
 };
 
 static struct macdrv_window_surface *get_mac_surface(struct window_surface *surface);
@@ -85,8 +86,6 @@ static BOOL macdrv_surface_flush(struct window_surface *window_surface, const RE
 {
     struct macdrv_window_surface *surface = get_mac_surface(window_surface);
     CGImageAlphaInfo alpha_info = (window_surface->alpha_mask ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaNoneSkipFirst);
-    struct macdrv_win_data *data;
-    BOOL fullscreen = FALSE;
     CGColorSpaceRef colorspace;
     CGImageRef image;
 
@@ -94,13 +93,7 @@ static BOOL macdrv_surface_flush(struct window_surface *window_surface, const RE
      * resolution while a legacy GDI application continues to render at its
      * requested mode. Preserve that logical size for the Cocoa presenter so
      * it crops the unused surface padding before aspect-fit scaling. */
-    if ((data = get_win_data(window_surface->hwnd)))
-    {
-        fullscreen = data->fullscreen;
-        release_win_data(data);
-    }
-
-    if (fullscreen)
+    if (__atomic_load_n(&surface->fullscreen, __ATOMIC_RELAXED))
     {
         DEVMODEW mode;
         if (get_emulated_display_mode(&mode) && mode.dmPelsWidth && mode.dmPelsHeight)
@@ -198,6 +191,16 @@ static struct macdrv_window_surface *get_mac_surface(struct window_surface *surf
     return (struct macdrv_window_surface *)surface;
 }
 
+/* Shape updates can flush under the win32u user lock. Never take win_data_mutex
+ * there: another thread creating a Cocoa window takes these locks in reverse
+ * order. Only the fullscreen bit is shared with the flushing thread. */
+void macdrv_surface_set_fullscreen(struct window_surface *window_surface, BOOL fullscreen)
+{
+    struct macdrv_window_surface *surface = get_mac_surface(window_surface);
+
+    if (surface) __atomic_store_n(&surface->fullscreen, fullscreen, __ATOMIC_RELAXED);
+}
+
 /***********************************************************************
  *              create_surface
  */
@@ -280,6 +283,7 @@ BOOL macdrv_CreateWindowSurface(HWND hwnd, BOOL layered, const RECT *surface_rec
     }
 
     *surface = create_surface(hwnd, data->cocoa_window, surface_rect);
+    macdrv_surface_set_fullscreen(*surface, data->fullscreen);
 
     release_win_data(data);
     return TRUE;
