@@ -2791,9 +2791,32 @@ void WINAPI PsDereferencePrimaryToken( PACCESS_TOKEN token )
  */
 PACCESS_TOKEN WINAPI PsReferencePrimaryToken( PEPROCESS process )
 {
-    TRACE("%p -> %p\n", process, process->token);
-    ObReferenceObject(process->token);
-    return process->token;
+    NTSTATUS status;
+    HANDLE h, token;
+    PACCESS_TOKEN ret = NULL;
+
+    TRACE("%p\n", process);
+
+    if ((status = ObOpenObjectByPointer(process, 0, NULL, PROCESS_ALL_ACCESS, NULL, KernelMode, &h)))
+    {
+        WARN("Error opening process object, status %#lx.\n", status);
+        return NULL;
+    }
+
+    if ((status = NtOpenProcessToken(h, TOKEN_ALL_ACCESS, &token)))
+    {
+        NtClose(h);
+        return NULL;
+    }
+
+    if ((status = ObReferenceObjectByHandle(token, TOKEN_ALL_ACCESS, SeTokenObjectType,
+                                            KernelMode, &ret, NULL)))
+        ret = NULL;
+
+    NtClose(token);
+    NtClose(h);
+
+    return ret;
 }
 
 static void *create_thread_object( HANDLE handle )
@@ -2911,16 +2934,25 @@ HANDLE WINAPI PsGetThreadProcessId( PETHREAD thread )
 /*********************************************************************
  *           PsGetContextThread    (NTOSKRNL.@)
  */
-NTSTATUS WINAPI PsGetContextThread(PETHREAD thread, CONTEXT *context)
+NTSTATUS WINAPI PsGetContextThread(PETHREAD thread, CONTEXT *context, KPROCESSOR_MODE mode)
 {
     NTSTATUS status;
-    HANDLE handle, id = PsGetThreadId(thread);
+    HANDLE h;
 
-    if (!(handle = OpenThread(THREAD_ALL_ACCESS, FALSE, HandleToUlong(id))))
-        return STATUS_NOT_FOUND;
+    TRACE("%p %p %u\n", thread, context, mode);
 
-    status = NtGetContextThread(handle, context);
-    NtClose(handle);
+    if (mode == KernelMode)
+        return STATUS_UNSUCCESSFUL;
+
+    if ((status = ObOpenObjectByPointer(thread, 0, NULL, THREAD_ALL_ACCESS, NULL, KernelMode, &h)))
+    {
+        WARN("Error opening thread object, status %#lx.\n", status);
+        return status;
+    }
+
+    status = NtGetContextThread(h, context);
+    NtClose(h);
+
     return status;
 }
 
@@ -3314,20 +3346,27 @@ PHYSICAL_ADDRESS WINAPI MmGetPhysicalAddress(void *virtual_address)
 
 PHYSICAL_MEMORY_RANGE *WINAPI MmGetPhysicalMemoryRanges(void)
 {
-    static volatile LONG once;
-    static PHYSICAL_MEMORY_RANGE range;
     SYSTEM_BASIC_INFORMATION info;
+    PHYSICAL_MEMORY_RANGE *ranges;
+    NTSTATUS status;
 
-    TRACE("\n");
+    TRACE( "()\n" );
 
-    if (!InterlockedCompareExchange(&once, 1, 0))
+    if ((status = NtQuerySystemInformation( SystemBasicInformation, &info, sizeof(info), NULL )))
     {
-        NtQuerySystemInformation(SystemBasicInformation, &info, sizeof(info), NULL);
-        range.BaseAddress.QuadPart = info.MmLowestPhysicalPage;
-        range.NumberOfBytes.QuadPart = info.MmNumberOfPhysicalPages * info.PageSize;
+        WARN( "failed to query system information, status %#lx\n", status );
+        return NULL;
     }
 
-    return &range;
+    if (!(ranges = ExAllocatePool( NonPagedPool, 2 * sizeof(*ranges) )))
+        return NULL;
+
+    /* FIXME: Windows returns actual hardware ranges, we report the correct size but in one range */
+    ranges[0].BaseAddress.QuadPart = (ULONGLONG)info.MmLowestPhysicalPage * info.PageSize;
+    ranges[0].NumberOfBytes.QuadPart = (ULONGLONG)info.MmNumberOfPhysicalPages * info.PageSize;
+    memset( &ranges[1], 0, sizeof(ranges[1]) );
+
+    return ranges;
 }
 
 /***********************************************************************
@@ -4812,40 +4851,43 @@ NTSTATUS WINAPI SeLocateProcessImageName(PEPROCESS process, UNICODE_STRING **ima
 {
     ULONG len;
     NTSTATUS status;
-    HANDLE handle, id = PsGetProcessId(process);
+    HANDLE h;
 
     TRACE("%p %p\n", process, image_name);
 
     if (!image_name) return STATUS_INVALID_PARAMETER;
 
-    if (!(handle = OpenProcess(PROCESS_ALL_ACCESS, FALSE, HandleToUlong(id))))
-        return STATUS_NOT_FOUND;
-
-    NtQueryInformationProcess(handle, ProcessImageFileNameWin32, *image_name, 0, &len);
-
-    len += sizeof(WCHAR);
-
-    *image_name = ExAllocatePool(PagedPool, len);
-
-    if (!*image_name)
+    if ((status = ObOpenObjectByPointer(process, 0, NULL, PROCESS_ALL_ACCESS, NULL, KernelMode, &h)))
     {
-        NtClose(handle);
-        return STATUS_NO_MEMORY;
-    }
-
-    (*image_name)->MaximumLength = len;
-
-    if ((status = NtQueryInformationProcess(handle, ProcessImageFileNameWin32,
-                                            *image_name, len - sizeof(WCHAR), &len)))
-    {
-        NtClose(handle);
+        WARN("Error opening process object, status %#lx.\n", status);
         return status;
     }
 
-    TRACE("ret: %s\n", debugstr_us(*image_name));
+    status = NtQueryInformationProcess(h, ProcessImageFileName, NULL, 0, &len);
+    if (status != STATUS_INFO_LENGTH_MISMATCH)
+    {
+        NtClose(h);
+        return status;
+    }
 
-    NtClose(handle);
+    len += sizeof(WCHAR) + sizeof(UNICODE_STRING);
 
+    if (!(*image_name = ExAllocatePool(PagedPool, len)))
+    {
+        NtClose(h);
+        return STATUS_NO_MEMORY;
+    }
+
+    if ((status = NtQueryInformationProcess(h, ProcessImageFileName,
+                                            *image_name, len - sizeof(WCHAR), &len)))
+    {
+        ExFreePool(*image_name);
+        *image_name = NULL;
+        NtClose(h);
+        return status;
+    }
+
+    NtClose(h);
     return STATUS_SUCCESS;
 }
 
