@@ -3014,6 +3014,14 @@ PEPROCESS WINAPI PsGetThreadProcess(PETHREAD thread)
 }
 
 /*********************************************************************
+ *           IoThreadToProcess    (NTOSKRNL.@)
+ */
+PEPROCESS WINAPI IoThreadToProcess( PETHREAD thread )
+{
+    return PsGetThreadProcess( thread );
+}
+
+/*********************************************************************
  *           PsGetThreadProcessId    (NTOSKRNL.@)
  */
 HANDLE WINAPI PsGetThreadProcessId( PETHREAD thread )
