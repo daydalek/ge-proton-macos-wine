@@ -733,4 +733,16 @@ static inline int is_gdt_sel( WORD sel )
 
 #endif  /* defined(__i386__) || defined(__x86_64__) */
 
+/* macOS has had pipe2() since macOS 27 only. The SDK declares it without saying so, so a build
+ * made with the macOS 27 SDK called it unconditionally and, on macOS 26 and older, jumped to
+ * address 0 the first time Wine made a pipe (connecting to wineserver, starting a process).
+ * It is referenced weakly and used only where the system has it. The list of such functions
+ * and how each is gated is scripts/lib/macos-gated-apis.txt in Endfield_FineWine. */
+#if defined(__APPLE__) && defined(HAVE_PIPE2)
+extern int pipe2( int fd[2], int flags ) __attribute__((weak_import));
+#define pipe2_available() (pipe2 != NULL)
+#else
+#define pipe2_available() 1
+#endif
+
 #endif /* __NTDLL_UNIX_PRIVATE_H */

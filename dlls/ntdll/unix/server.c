@@ -1283,7 +1283,7 @@ int server_pipe( int fd[2] )
 #ifdef HAVE_PIPE2
     static BOOL have_pipe2 = TRUE;
 
-    if (have_pipe2)
+    if (have_pipe2 && pipe2_available())
     {
         if (!(ret = pipe2( fd, O_CLOEXEC ))) return ret;
         if (errno == ENOSYS || errno == EINVAL) have_pipe2 = FALSE;  /* don't try again */
