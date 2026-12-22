@@ -2600,6 +2600,31 @@ ULONG WINAPI PsGetProcessSessionId( PEPROCESS process )
 }
 
 /*********************************************************************
+ *           PsGetProcessExitStatus    (NTOSKRNL.@)
+ */
+NTSTATUS WINAPI PsGetProcessExitStatus( PEPROCESS process )
+{
+    NTSTATUS status = process->info.ExitStatus, ret = STATUS_SUCCESS;
+    PROCESS_BASIC_INFORMATION info;
+    HANDLE h;
+
+    /* The creation-time snapshot can be stale; refresh until exit,
+     * when the status becomes final. */
+    if (status == STATUS_PENDING
+        && !(ret = ObOpenObjectByPointer( process, OBJ_KERNEL_HANDLE, NULL, PROCESS_QUERY_LIMITED_INFORMATION,
+                                          NULL, KernelMode, &h )))
+    {
+        if (!(ret = NtQueryInformationProcess( h, ProcessBasicInformation, &info, sizeof(info), NULL )))
+            process->info.ExitStatus = status = info.ExitStatus;
+        NtClose( h );
+    }
+    if (ret) WARN( "Error querying process %p, status %#lx.\n", process, ret );
+
+    TRACE( "%p -> %#lx\n", process, status );
+    return status;
+}
+
+/*********************************************************************
  *           PsGetProcessCreateTimeQuadPart    (NTOSKRNL.@)
  */
 LONGLONG WINAPI PsGetProcessCreateTimeQuadPart( PEPROCESS process )
