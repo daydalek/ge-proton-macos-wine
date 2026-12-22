@@ -1424,6 +1424,22 @@ static int ProcessWindowsFileProtection(void)
     return 1;
 }
 
+static void start_lsass_process(void)
+{
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+
+    /* Set lpApplicationName to find the builtin even without a file in system32. */
+    if (!CreateProcessW( L"C:\\windows\\system32\\lsass.exe", NULL, NULL, NULL, FALSE,
+                         DETACHED_PROCESS, NULL, NULL, &si, &pi ))
+    {
+        WINE_ERR( "Couldn't start lsass.exe: error %lu\n", GetLastError() );
+        return;
+    }
+    CloseHandle( pi.hThread );
+    CloseHandle( pi.hProcess );
+}
+
 static BOOL start_services_process(void)
 {
     static const WCHAR svcctl_started_event[] = SVCCTL_STARTED_EVENT;
@@ -1960,6 +1976,7 @@ int __cdecl main( int argc, char *argv[] )
     {
         ProcessRunKeys( HKEY_LOCAL_MACHINE, L"RunServices", FALSE, FALSE );
         start_services_process();
+        start_lsass_process();
     }
 
     if (init || update) update_wineprefix( update );
