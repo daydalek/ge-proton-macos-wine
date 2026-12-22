@@ -3509,6 +3509,16 @@ static void dump_d3dkmt_mutex_release_request( const struct d3dkmt_mutex_release
     dump_varargs_bytes( ", runtime=", cur_size );
 }
 
+static void dump_ob_register_callbacks_request( const struct ob_register_callbacks_request *req )
+{
+    fprintf( stderr, " manager=%04x", req->manager );
+}
+
+static void dump_ob_unregister_callbacks_request( const struct ob_unregister_callbacks_request *req )
+{
+    fprintf( stderr, " manager=%04x", req->manager );
+}
+
 typedef void (*dump_func)( const void *req );
 
 static const dump_func req_dumpers[REQ_NB_REQUESTS] =
@@ -3819,6 +3829,8 @@ static const dump_func req_dumpers[REQ_NB_REQUESTS] =
     (dump_func)dump_d3dkmt_object_open_name_request,
     (dump_func)dump_d3dkmt_mutex_acquire_request,
     (dump_func)dump_d3dkmt_mutex_release_request,
+    (dump_func)dump_ob_register_callbacks_request,
+    (dump_func)dump_ob_unregister_callbacks_request,
 };
 
 static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
@@ -4128,6 +4140,8 @@ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
     (dump_func)dump_d3dkmt_share_objects_reply,
     (dump_func)dump_d3dkmt_object_open_name_reply,
     (dump_func)dump_d3dkmt_mutex_acquire_reply,
+    NULL,
+    NULL,
     NULL,
 };
 
@@ -4439,6 +4453,8 @@ static const char * const req_names[REQ_NB_REQUESTS] =
     "d3dkmt_object_open_name",
     "d3dkmt_mutex_acquire",
     "d3dkmt_mutex_release",
+    "ob_register_callbacks",
+    "ob_unregister_callbacks",
 };
 
 static const struct

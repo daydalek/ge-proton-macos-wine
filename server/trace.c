@@ -446,6 +446,11 @@ static void dump_irp_params( const char *prefix, const union irp_params *data )
         dump_uint64( ",irp=", &data->cancel.irp );
         fputc( '}', stderr );
         break;
+    case IRP_CALL_OB:
+        fprintf( stderr, "%s{OB,op=%08x,type=%u,id=%u,access=%08x,post=%u,status=%08x}",
+                 prefix, data->ob.operation, data->ob.object_type, data->ob.id,
+                 data->ob.access, data->ob.is_post, data->ob.status );
+        break;
     }
 }
 

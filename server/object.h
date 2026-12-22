@@ -161,6 +161,15 @@ extern void *open_named_object( struct object *parent, const struct object_ops *
 extern void unlink_named_object( struct object *obj );
 extern struct namespace *create_namespace( unsigned int hash_size );
 extern void free_kernel_objects( struct object *obj );
+
+/* Cross-process object (process/thread) handle-operation notifications.
+ * The values must match the ones used by ntoskrnl.exe. */
+#define OBJ_NOTIFY_PROCESS           1
+#define OBJ_NOTIFY_THREAD            2
+#define OBJ_NOTIFY_HANDLE_CREATE     1
+#define OBJ_NOTIFY_HANDLE_DUPLICATE  2
+extern void notify_ob_operation( unsigned int object_type, unsigned int operation, int is_post,
+                                 unsigned int id, unsigned int access, unsigned int status );
 /* grab/release_object can take any pointer, but you better make sure */
 /* that the thing pointed to starts with a struct object... */
 extern struct object *grab_object( void *obj );

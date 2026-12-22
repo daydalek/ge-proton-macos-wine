@@ -76,7 +76,13 @@ static unsigned int load_image_notify_routine_count;
 /* ObRegisterCallbacks support. ACE-CORE registers process/thread
  * handle-operation callbacks; Wine stubbed this out entirely, so the callbacks
  * (and any event they signal) never fired. We store the registrations and
- * invoke them from the handle-open paths. */
+ * invoke them from the handle-open paths, and ask the server to forward
+ * handle operations from other processes (see IRP_CALL_OB). */
+#define OBJ_NOTIFY_PROCESS           1
+#define OBJ_NOTIFY_THREAD            2
+#define OBJ_NOTIFY_HANDLE_CREATE     1
+#define OBJ_NOTIFY_HANDLE_DUPLICATE  2
+
 struct ob_op_registration
 {
     ULONG_PTR group;
@@ -969,6 +975,49 @@ static NTSTATUS dispatch_cancel( struct dispatch_context *context )
     return STATUS_SUCCESS;
 }
 
+/* cross-process object handle-operation notification (see ObRegisterCallbacks) */
+static NTSTATUS dispatch_ob( struct dispatch_context *context )
+{
+    POBJECT_TYPE type;
+    ACCESS_MASK access = context->params.ob.access;
+    void *object = NULL;
+    HANDLE handle;
+
+    if (context->params.ob.object_type == OBJ_NOTIFY_PROCESS)
+    {
+        if (!(handle = OpenProcess( PROCESS_ALL_ACCESS, FALSE, context->params.ob.id )))
+            return STATUS_INVALID_PARAMETER;
+        type = PsProcessType;
+    }
+    else
+    {
+        if (!(handle = OpenThread( THREAD_ALL_ACCESS, FALSE, context->params.ob.id )))
+            return STATUS_INVALID_PARAMETER;
+        type = PsThreadType;
+    }
+
+    if (kernel_object_from_handle( handle, type, &object ))
+    {
+        NtClose( handle );
+        return STATUS_INVALID_PARAMETER;
+    }
+    NtClose( handle );
+
+    TRACE( "ob %s %s id %u access %#x object %p\n",
+           context->params.ob.object_type == OBJ_NOTIFY_PROCESS ? "process" : "thread",
+           context->params.ob.is_post ? "post" : "pre", context->params.ob.id, context->params.ob.access,
+           object );
+
+    if (context->params.ob.is_post)
+        ob_call_post_operation_callbacks( type, context->params.ob.operation, object,
+                                          access, context->params.ob.status );
+    else
+        ob_call_pre_operation_callbacks( type, context->params.ob.operation, object, &access );
+
+    ObDereferenceObject( object );
+    return STATUS_SUCCESS;
+}
+
 typedef NTSTATUS (*dispatch_func)( struct dispatch_context *context );
 
 static const dispatch_func dispatch_funcs[] =
@@ -982,7 +1031,8 @@ static const dispatch_func dispatch_funcs[] =
     dispatch_ioctl,    /* IRP_CALL_IOCTL */
     dispatch_volume,   /* IRP_CALL_VOLUME */
     dispatch_free,     /* IRP_CALL_FREE */
-    dispatch_cancel    /* IRP_CALL_CANCEL */
+    dispatch_cancel,   /* IRP_CALL_CANCEL */
+    dispatch_ob        /* IRP_CALL_OB */
 };
 
 /* helper function to update service status */
@@ -3834,6 +3884,14 @@ NTSTATUS WINAPI ObRegisterCallbacks(POB_CALLBACK_REGISTRATION callback, void **h
 
     LeaveCriticalSection( &ob_callback_cs );
 
+    /* ask the server to forward handle operations from other processes */
+    SERVER_START_REQ( ob_register_callbacks )
+    {
+        req->manager = wine_server_obj_handle( get_device_manager() );
+        wine_server_call( req );
+    }
+    SERVER_END_REQ;
+
     *handle = UlongToHandle( group );
     return STATUS_SUCCESS;
 }
@@ -3856,6 +3914,16 @@ void WINAPI ObUnRegisterCallbacks(void *handle)
     }
     ob_op_registration_count = w;
     LeaveCriticalSection( &ob_callback_cs );
+
+    if (!ob_op_registration_count)
+    {
+        SERVER_START_REQ( ob_unregister_callbacks )
+        {
+            req->manager = wine_server_obj_handle( get_device_manager() );
+            wine_server_call( req );
+        }
+        SERVER_END_REQ;
+    }
 }
 
 /***********************************************************************

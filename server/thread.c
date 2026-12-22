@@ -1830,6 +1830,9 @@ DECL_HANDLER(open_thread)
     if (thread)
     {
         reply->handle = alloc_handle( current->process, thread, req->access, req->attributes );
+        if (reply->handle)
+            notify_ob_operation( OBJ_NOTIFY_THREAD, OBJ_NOTIFY_HANDLE_CREATE, 0,
+                                 get_thread_id( thread ), req->access, STATUS_SUCCESS );
         release_object( thread );
     }
 }

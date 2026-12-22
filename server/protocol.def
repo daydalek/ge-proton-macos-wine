@@ -765,7 +765,8 @@ enum irp_type
     IRP_CALL_IOCTL,
     IRP_CALL_VOLUME,
     IRP_CALL_FREE,
-    IRP_CALL_CANCEL
+    IRP_CALL_CANCEL,
+    IRP_CALL_OB
 };
 
 union irp_params
@@ -836,6 +837,17 @@ union irp_params
         int              __pad;
         client_ptr_t     irp;       /* opaque ptr for canceled irp */
     } cancel;
+    struct
+    {
+        enum irp_type    type;      /* IRP_CALL_OB */
+        unsigned int     operation; /* OB operation (1=create, 2=duplicate) */
+        unsigned int     object_type;/* OB object type (1=process, 2=thread) */
+        unsigned int     id;        /* target pid or tid */
+        unsigned int     access;    /* requested/granted access rights */
+        unsigned int     is_post;   /* 0 = pre-operation, 1 = post-operation */
+        unsigned int     status;    /* NTSTATUS (post-operation only) */
+        int              __pad;
+    } ob;
 };
 
 /* information about a PE image mapping, roughly equivalent to SECTION_IMAGE_INFORMATION */
@@ -4271,4 +4283,17 @@ enum inproc_sync_type
     unsigned __int64    fence_value;    /* semaphore fence value */
     data_size_t         runtime_size;   /* size of client runtime data */
     VARARG(runtime,bytes);              /* client runtime data */
+@END
+
+
+/* Register the manager for cross-process object handle-operation notifications.
+   Appended at the end so existing request numbers don't shift. */
+@REQ(ob_register_callbacks)
+    obj_handle_t manager;         /* handle to the device manager */
+@END
+
+
+/* Stop cross-process object handle-operation notifications for the manager */
+@REQ(ob_unregister_callbacks)
+    obj_handle_t manager;         /* handle to the device manager */
 @END

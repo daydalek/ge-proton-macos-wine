@@ -1664,6 +1664,9 @@ DECL_HANDLER(open_process)
     if (process)
     {
         reply->handle = alloc_handle( current->process, process, req->access, req->attributes );
+        if (reply->handle)
+            notify_ob_operation( OBJ_NOTIFY_PROCESS, OBJ_NOTIFY_HANDLE_CREATE, 0,
+                                 get_process_id( process ), req->access, STATUS_SUCCESS );
         release_object( process );
     }
 }

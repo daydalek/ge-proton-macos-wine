@@ -92,6 +92,7 @@ struct device_manager
     struct object         *sync;           /* sync object for wait/signal */
     struct list            devices;        /* list of devices */
     struct list            requests;       /* list of pending irps across all devices */
+    struct list            ob_entry;       /* entry in the ob_managers list */
     struct irp_call       *current_call;   /* call currently executed on client side */
     struct wine_rb_tree    kernel_objects; /* map of objects that have client side pointer associated */
 };
@@ -99,6 +100,10 @@ struct device_manager
 static void device_manager_dump( struct object *obj, int verbose );
 static struct object *device_manager_get_sync( struct object *obj );
 static void device_manager_destroy( struct object *obj );
+
+/* Device managers (driver hosts) that asked for cross-process object
+ * handle-operation notifications. */
+static struct list ob_managers = LIST_INIT(ob_managers);
 
 static const struct object_ops device_manager_ops =
 {
@@ -563,6 +568,7 @@ static int fill_irp_params( struct device_manager *manager, struct irp_call *irp
     case IRP_CALL_NONE:
     case IRP_CALL_FREE:
     case IRP_CALL_CANCEL:
+    case IRP_CALL_OB:
         break;
     case IRP_CALL_CREATE:
         irp->params.create.file    = alloc_handle( current->process, irp->file,
@@ -810,6 +816,8 @@ static void device_manager_destroy( struct object *obj )
         manager->current_call = NULL;
     }
 
+    list_remove( &manager->ob_entry );
+
     while (manager->kernel_objects.root)
     {
         kernel_object = WINE_RB_ENTRY_VALUE( manager->kernel_objects.root, struct kernel_object, rb_entry );
@@ -846,6 +854,7 @@ static struct device_manager *create_device_manager(void)
         manager->current_call = NULL;
         list_init( &manager->devices );
         list_init( &manager->requests );
+        list_init( &manager->ob_entry );
         wine_rb_init( &manager->kernel_objects, compare_kernel_object );
 
         if (!(manager->sync = create_internal_sync( 1, 0 )))
@@ -888,6 +897,46 @@ void free_kernel_objects( struct object *obj )
 }
 
 
+/* add/remove a device manager from the cross-process ob notification list */
+static void set_ob_notifications( struct device_manager *manager, int enable )
+{
+    if (enable)
+    {
+        if (list_empty( &manager->ob_entry )) list_add_tail( &ob_managers, &manager->ob_entry );
+    }
+    else if (!list_empty( &manager->ob_entry )) list_remove( &manager->ob_entry );
+}
+
+/* Queue an object handle-operation notification to every interested manager. */
+void notify_ob_operation( unsigned int object_type, unsigned int operation, int is_post,
+                          unsigned int id, unsigned int access, unsigned int status )
+{
+    struct device_manager *manager;
+    union irp_params params;
+    struct irp_call *irp;
+
+    if (list_empty( &ob_managers )) return;
+
+    memset( &params, 0, sizeof(params) );
+    params.ob.type        = IRP_CALL_OB;
+    params.ob.operation   = operation;
+    params.ob.object_type = object_type;
+    params.ob.id          = id;
+    params.ob.access      = access;
+    params.ob.is_post     = is_post;
+    params.ob.status      = status;
+
+    LIST_FOR_EACH_ENTRY( manager, &ob_managers, struct device_manager, ob_entry )
+    {
+        if ((irp = create_irp( NULL, &params, NULL )))
+        {
+            add_irp_to_queue( manager, irp, NULL );
+            release_object( irp );
+        }
+    }
+}
+
+
 /* create a device manager */
 DECL_HANDLER(create_device_manager)
 {
@@ -896,6 +945,34 @@ DECL_HANDLER(create_device_manager)
     if (manager)
     {
         reply->handle = alloc_handle( current->process, manager, req->access, req->attributes );
+        release_object( manager );
+    }
+}
+
+
+/* register for cross-process object handle-operation notifications */
+DECL_HANDLER(ob_register_callbacks)
+{
+    struct device_manager *manager =
+        (struct device_manager *)get_handle_obj( current->process, req->manager, 0, &device_manager_ops );
+
+    if (manager)
+    {
+        set_ob_notifications( manager, 1 );
+        release_object( manager );
+    }
+}
+
+
+/* unregister cross-process object handle-operation notifications */
+DECL_HANDLER(ob_unregister_callbacks)
+{
+    struct device_manager *manager =
+        (struct device_manager *)get_handle_obj( current->process, req->manager, 0, &device_manager_ops );
+
+    if (manager)
+    {
+        set_ob_notifications( manager, 0 );
         release_object( manager );
     }
 }

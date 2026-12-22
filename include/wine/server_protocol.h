@@ -749,7 +749,8 @@ enum irp_type
     IRP_CALL_IOCTL,
     IRP_CALL_VOLUME,
     IRP_CALL_FREE,
-    IRP_CALL_CANCEL
+    IRP_CALL_CANCEL,
+    IRP_CALL_OB
 };
 
 union irp_params
@@ -820,6 +821,17 @@ union irp_params
         int              __pad;
         client_ptr_t     irp;
     } cancel;
+    struct
+    {
+        enum irp_type    type;
+        unsigned int     operation;
+        unsigned int     object_type;
+        unsigned int     id;
+        unsigned int     access;
+        unsigned int     is_post;
+        unsigned int     status;
+        int              __pad;
+    } ob;
 };
 
 
@@ -6161,6 +6173,31 @@ struct d3dkmt_mutex_release_reply
 };
 
 
+/* Register the manager for cross-process object handle-operation notifications.
+   Appended at the end so existing request numbers don't shift. */
+struct ob_register_callbacks_request
+{
+    struct request_header __header;
+    obj_handle_t manager;
+};
+struct ob_register_callbacks_reply
+{
+    struct reply_header __header;
+};
+
+
+
+struct ob_unregister_callbacks_request
+{
+    struct request_header __header;
+    obj_handle_t manager;
+};
+struct ob_unregister_callbacks_reply
+{
+    struct reply_header __header;
+};
+
+
 enum request
 {
     REQ_new_process,
@@ -6469,6 +6506,8 @@ enum request
     REQ_d3dkmt_object_open_name,
     REQ_d3dkmt_mutex_acquire,
     REQ_d3dkmt_mutex_release,
+    REQ_ob_register_callbacks,
+    REQ_ob_unregister_callbacks,
     REQ_NB_REQUESTS
 };
 
@@ -6782,6 +6821,8 @@ union generic_request
     struct d3dkmt_object_open_name_request d3dkmt_object_open_name_request;
     struct d3dkmt_mutex_acquire_request d3dkmt_mutex_acquire_request;
     struct d3dkmt_mutex_release_request d3dkmt_mutex_release_request;
+    struct ob_register_callbacks_request ob_register_callbacks_request;
+    struct ob_unregister_callbacks_request ob_unregister_callbacks_request;
 };
 union generic_reply
 {
@@ -7093,8 +7134,10 @@ union generic_reply
     struct d3dkmt_object_open_name_reply d3dkmt_object_open_name_reply;
     struct d3dkmt_mutex_acquire_reply d3dkmt_mutex_acquire_reply;
     struct d3dkmt_mutex_release_reply d3dkmt_mutex_release_reply;
+    struct ob_register_callbacks_reply ob_register_callbacks_reply;
+    struct ob_unregister_callbacks_reply ob_unregister_callbacks_reply;
 };
 
-#define SERVER_PROTOCOL_VERSION 1809
+#define SERVER_PROTOCOL_VERSION 1811
 
 #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
